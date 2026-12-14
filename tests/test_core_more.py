@@ -56,7 +56,7 @@ def test_module_start_failure_sets_failed():
     session = Session(module="broken")
     asyncio.run(Broken(session, EventBus()).start())
     assert session.status == SessionStatus.FAILED
-    assert "boom" in session.error_message
+    assert session.error_message is not None and "boom" in session.error_message
 
 
 def test_session_pause_resume_stop():
@@ -82,10 +82,12 @@ def test_config_validation_on_assignment():
 
 def test_target_registry_duplicates_and_unknown():
     first = make_ephemeral_lab_target("same", "127.0.0.1", TargetLimits())
-    with pytest.raises(Exception):
+    from core.targets import TargetValidationError
+
+    with pytest.raises(TargetValidationError):
         TargetRegistry([first, first])
     registry = TargetRegistry([first])
-    with pytest.raises(Exception):
+    with pytest.raises(TargetValidationError):
         registry.get("nope")
 
 

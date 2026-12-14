@@ -1136,12 +1136,14 @@ def dist_run_cmd(
 
     async def call() -> dict:
         timeout = aiohttp.ClientTimeout(total=parse_duration(duration) + 60)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(f"{master_url.rstrip('/')}/v1/run", json=payload, headers=headers) as response:
-                body = await response.json()
-                if response.status >= 400:
-                    raise click.ClickException(str(body))
-                return body
+        async with (
+            aiohttp.ClientSession(timeout=timeout) as session,
+            session.post(f"{master_url.rstrip('/')}/v1/run", json=payload, headers=headers) as response,
+        ):
+            body = await response.json()
+            if response.status >= 400:
+                raise click.ClickException(str(body))
+            return body
 
     result = asyncio.run(call())
     metrics = result.get("metrics") or {}

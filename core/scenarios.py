@@ -153,7 +153,7 @@ class ScenarioRunner:
         self,
         targets: TargetRegistry,
         store: ReportStore | None = None,
-        observer_factory: Callable[[Any], ObserverClient] = ObserverClient,
+        observer_factory: Callable[[Any], Any] = ObserverClient,
     ) -> None:
         self.targets = targets
         self.store = store or ReportStore()

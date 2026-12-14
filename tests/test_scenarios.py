@@ -1,5 +1,7 @@
 import asyncio
 import time
+from datetime import time as dt_time
+from typing import Any
 
 import pytest
 
@@ -22,7 +24,7 @@ from core.targets import (
 
 
 def make_target(**overrides) -> Target:
-    data = {
+    data: dict[str, Any] = {
         "id": "t",
         "profiles": ["lab"],
         "url": "http://127.0.0.1:9",
@@ -111,7 +113,7 @@ def test_gate_requires_maintenance_for_active_vectors(tmp_path):
 
 def test_gate_allows_active_vector_inside_maintenance(tmp_path):
     window = MaintenanceWindow(
-        days=["mon", "tue", "wed", "thu", "fri", "sat", "sun"], start_time="00:00", end_time="23:59"
+        days=["mon", "tue", "wed", "thu", "fri", "sat", "sun"], start_time=dt_time(0, 0), end_time=dt_time(23, 59)
     )
     target = make_target(
         profiles=["staging"],
