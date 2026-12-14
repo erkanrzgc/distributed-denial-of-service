@@ -66,7 +66,7 @@ Issues = "https://github.com/erkanrzgc/distributed-denial-of-service/issues"
 py-modules = ["ddos"]
 
 [tool.setuptools.packages.find]
-include = ["attack*", "core*", "defense*", "detection*", "engines*", "observer*", "ui*", "utils*", "lab*", "bench*"]
+include = ["attack*", "core*", "defense*", "detection*", "distributed*", "engines*", "observer*", "ui*", "utils*", "lab*", "bench*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

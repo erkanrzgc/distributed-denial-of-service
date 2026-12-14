@@ -27,6 +27,34 @@ services:
     read_only: true
     tmpfs: [/tmp]
 
+  master:
+    build: {context: ., dockerfile: Dockerfile.lab}
+    command: ["master", "--port", "8090", "--token", "lab-token"]
+    networks: {labnet: {ipv4_address: 172.30.0.17}}
+    read_only: true
+    tmpfs: [/tmp, /root/.config]
+    profiles: [dist, tools]
+
+  agent-1:
+    build: {context: ., dockerfile: Dockerfile.lab}
+    command: ["agent", "--master", "http://master:8090", "--token", "lab-token", "--id", "agent-1"]
+    depends_on: [master]
+    cap_add: [NET_RAW]
+    networks: {labnet: {ipv4_address: 172.30.0.18}}
+    read_only: true
+    tmpfs: [/tmp, /root/.config]
+    profiles: [dist, tools]
+
+  agent-2:
+    build: {context: ., dockerfile: Dockerfile.lab}
+    command: ["agent", "--master", "http://master:8090", "--token", "lab-token", "--id", "agent-2"]
+    depends_on: [master]
+    cap_add: [NET_RAW]
+    networks: {labnet: {ipv4_address: 172.30.0.19}}
+    read_only: true
+    tmpfs: [/tmp, /root/.config]
+    profiles: [dist, tools]
+
   bench-web:
     image: nginx:alpine
     networks: {labnet: {ipv4_address: 172.30.0.15}}

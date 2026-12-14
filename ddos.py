@@ -971,6 +971,101 @@ def _run_detection(cls, name: str, **kwargs):
     write_session_summary(log_path, result)
 
 
+@cli.command("master")
+@click.option("--listen", default="0.0.0.0")
+@click.option("--port", default=8090, type=int)
+@click.option("--token", envvar="DDOS_AGENT_TOKEN")
+def master_cmd(listen: str, port: int, token: str | None) -> None:
+    """Run the distributed control plane."""
+    import secrets
+
+    from distributed.master import create_app
+
+    shared = token or secrets.token_urlsafe(24)
+    click.echo(f"master token: {shared}", err=True)
+    from aiohttp import web
+
+    web.run_app(create_app(shared), host=listen, port=port)
+
+
+@cli.command("agent")
+@click.option("--master", "master_url", default="http://127.0.0.1:8090", envvar="DDOS_MASTER_URL")
+@click.option("--token", required=True, envvar="DDOS_AGENT_TOKEN")
+@click.option("--id", "agent_id", default=None)
+def agent_cmd(master_url: str, token: str, agent_id: str | None) -> None:
+    """Join a master and execute distributed work."""
+    import socket
+
+    from distributed.agent import Agent
+
+    try:
+        asyncio.run(Agent(master_url, token, agent_id or socket.gethostname()).loop())
+    except KeyboardInterrupt:
+        click.echo("agent stopped")
+
+
+@cli.group("dist")
+def dist_group() -> None:
+    """Distributed runs through a master."""
+
+
+@dist_group.command("run")
+@click.option("--master", "master_url", default="http://127.0.0.1:8090", envvar="DDOS_MASTER_URL")
+@click.option("--token", required=True, envvar="DDOS_AGENT_TOKEN")
+@click.option("--scenario", default="http")
+@click.option("--target", "-t", required=True)
+@click.option("--rate", "-r", default=1000, type=int)
+@click.option("--concurrent", "-c", default=100, type=int)
+@click.option("--duration", "-d", default="10s")
+@click.option("--requests", "-n", default=0, type=int)
+@click.option("--agents", default=0, type=int, help="Number of agents (0=all)")
+@click.option("--set", "settings", multiple=True, help="Engine setting key=value")
+def dist_run_cmd(
+    master_url: str,
+    token: str,
+    scenario: str,
+    target: str,
+    rate: int,
+    concurrent: int,
+    duration: str,
+    requests: int,
+    agents: int,
+    settings: tuple[str, ...],
+) -> None:
+    import aiohttp
+
+    payload = {
+        "scenario": scenario,
+        "target": target,
+        "rate": rate,
+        "concurrent": concurrent,
+        "duration": parse_duration(duration),
+        "max_requests": requests,
+        "agents": agents,
+        "settings": {key: value for key, value in (item.split("=", 1) for item in settings if "=" in item)},
+    }
+    headers = {"Authorization": f"Bearer {token}"}
+
+    async def call() -> dict:
+        timeout = aiohttp.ClientTimeout(total=parse_duration(duration) + 60)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(f"{master_url.rstrip('/')}/v1/run", json=payload, headers=headers) as response:
+                body = await response.json()
+                if response.status >= 400:
+                    raise click.ClickException(str(body))
+                return body
+
+    result = asyncio.run(call())
+    metrics = result.get("metrics") or {}
+    click.echo(
+        f"distributed run {result.get('run_id')}: {result.get('status')} "
+        f"agents={len(result.get('agents') or [])} attempts={metrics.get('requests_attempted', 0)} "
+        f"errors={metrics.get('errors', 0)} p95={metrics.get('p95_ms', 0):.0f}ms"
+    )
+    if not result.get("pass"):
+        raise click.exceptions.Exit(2)
+
+
 if __name__ == "__main__":
     try:
         cli()

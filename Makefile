@@ -2,7 +2,7 @@ PYTHON ?= python3
 COMPOSE ?= docker-compose
 MANIFEST ?= config/targets.lab.yaml
 
-.PHONY: install dev test lint format typecheck check build lab-up lab-down lab-smoke bench clean
+.PHONY: install dev test lint format typecheck check build lab-up lab-down lab-smoke dist-smoke bench clean
 
 install:
 	$(PYTHON) -m pip install -e .
@@ -37,6 +37,12 @@ lab-up:
 
 lab-down:
 	$(COMPOSE) -f docker-compose.lab.yml down -v
+
+dist-smoke:
+	$(COMPOSE) -f docker-compose.lab.yml --profile dist up -d master agent-1 agent-2 bench-web
+	$(COMPOSE) -f docker-compose.lab.yml --profile tools run --rm runner dist run \
+		--master http://master:8090 --token lab-token --scenario http \
+		--target http://bench-web --rate 200 --duration 3s --agents 2
 
 lab-smoke:
 	$(COMPOSE) -f docker-compose.lab.yml --profile tools run --rm runner \

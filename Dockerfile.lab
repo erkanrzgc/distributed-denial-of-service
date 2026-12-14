@@ -12,6 +12,7 @@ COPY attack ./attack
 COPY core ./core
 COPY defense ./defense
 COPY detection ./detection
+COPY distributed ./distributed
 COPY engines ./engines
 COPY observer ./observer
 COPY ui ./ui
