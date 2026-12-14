@@ -50,7 +50,7 @@ class ChallengeDefender(BaseDefender):
         if len(self._pending_challenges) > 100_000:
             self._cleanup_expired()
 
-        challenge = ProofOfWorkChallenge.create(difficulty=self._difficulty)
+        challenge = ProofOfWorkChallenge.create(difficulty=self._difficulty, ttl=self._challenge_ttl)
         self._pending_challenges[client_ip] = challenge
         self._stats["challenges_sent"] += 1
         return {

@@ -1,0 +1,32 @@
+name: Benchmark
+
+on:
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f Dockerfile.lab -t ddos-lab:bench .
+      - name: Start receivers and HTTP targets
+        run: |
+          docker compose -f docker-compose.lab.yml up -d target-web observer observer-udp \
+            tcp-receiver udp-receiver dns-reflector ntp-reflector bench-web bench-h2 webhook
+      - name: Run packet and HTTP benchmark
+        run: |
+          docker compose -f docker-compose.lab.yml --profile tools run --rm \
+            --entrypoint python3 runner -m bench.run --suite all --seconds 3 --workers 4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-results
+          path: bench/results/
+      - name: Tear down
+        if: always()
+        run: docker compose -f docker-compose.lab.yml down -v

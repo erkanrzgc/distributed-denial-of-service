@@ -36,6 +36,7 @@ SYN_TARGET = os.environ.get("BENCH_SYN_TARGET", "172.30.0.20")
 SYN_PORT = int(os.environ.get("BENCH_SYN_PORT", "8082"))
 SYN_STATS = os.environ.get("BENCH_SYN_STATS", f"http://{SYN_TARGET}:8090/stats")
 HTTP_TARGET = os.environ.get("BENCH_HTTP_TARGET", "http://172.30.0.15:80")
+H2_TARGET = os.environ.get("BENCH_H2_TARGET", "https://172.30.0.16:443")
 
 
 @dataclass
@@ -106,15 +107,18 @@ async def packet_case(name: str, rate: int, workers: int, seconds: float) -> Res
     )
 
 
-async def http_case(rate: int, workers: int, seconds: float) -> Result:
+async def http_case(rate: int, workers: int, seconds: float, *, http2: bool = False) -> Result:
+    target = H2_TARGET if http2 else HTTP_TARGET
     job = HttpJob(
-        url=HTTP_TARGET,
+        url=target,
         rate=rate,
         concurrent=max(20, workers * 50),
         workers=workers,
         duration=seconds,
+        http2=http2,
+        verify_tls=not http2,
     )
-    session = Session(module="http", target=HTTP_TARGET)
+    session = Session(module="h2" if http2 else "http", target=target)
     session.start()
     started = time.monotonic()
     await run_http_job(session, job)
@@ -124,7 +128,7 @@ async def http_case(rate: int, workers: int, seconds: float) -> Result:
     latency = session._latency_hist
     assert latency is not None
     return Result(
-        name=f"http p95={latency.pct(95):.0f}ms",
+        name=f"{'h2' if http2 else 'http'} p95={latency.pct(95):.0f}ms",
         rate=rate,
         workers=workers,
         seconds=elapsed,
@@ -156,6 +160,9 @@ async def main_async(args: argparse.Namespace) -> list[Result]:
     if args.suite in {"http", "all"}:
         for rate in args.http_rates:
             results.append(await http_case(rate, args.workers, args.seconds))
+    if args.suite in {"h2", "all"}:
+        for rate in args.h2_rates:
+            results.append(await http_case(rate, args.workers, args.seconds, http2=True))
     return results
 
 
@@ -177,11 +184,12 @@ def render(results: list[Result], meta: dict[str, Any]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--suite", choices=["packet", "http", "all"], default="packet")
+    parser.add_argument("--suite", choices=["packet", "http", "h2", "all"], default="packet")
     parser.add_argument("--seconds", type=float, default=2.0)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--rates", type=int, nargs="+", default=[10_000, 100_000])
     parser.add_argument("--http-rates", type=int, nargs="+", default=[5_000, 20_000])
+    parser.add_argument("--h2-rates", type=int, nargs="+", default=[500, 1_500])
     parser.add_argument("--min-delivery", type=float, default=20.0)
     args = parser.parse_args()
 

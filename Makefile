@@ -39,13 +39,14 @@ lab-down:
 	$(COMPOSE) -f docker-compose.lab.yml down -v
 
 dist-smoke:
+	$(COMPOSE) -f docker-compose.lab.yml --profile dist build master agent-1 agent-2
 	$(COMPOSE) -f docker-compose.lab.yml --profile dist up -d master agent-1 agent-2 bench-web
-	$(COMPOSE) -f docker-compose.lab.yml --profile tools run --rm runner dist run \
+	$(COMPOSE) -f docker-compose.lab.yml --profile tools run --rm --no-deps runner dist run \
 		--master http://master:8090 --token lab-token --scenario http \
 		--target http://bench-web --rate 200 --duration 3s --agents 2
 
 lab-smoke:
-	$(COMPOSE) -f docker-compose.lab.yml --profile tools run --rm runner \
+	$(COMPOSE) -f docker-compose.lab.yml --profile tools run --rm --no-deps runner \
 		scenario run http --target lab-web --profile lab --rate 20 \
 		--concurrent 5 --duration 5s --requests 100 --manifest $(MANIFEST)
 

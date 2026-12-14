@@ -23,7 +23,7 @@ from aiohttp import web
 
 from core.report_store import ReportStore
 
-AGENT_TIMEOUT = 10.0
+AGENT_TIMEOUT = 30.0
 
 
 @dataclass
@@ -83,7 +83,7 @@ class Master:
             raise web.HTTPNotFound(text="unknown agent")
         agent.last_seen = time.monotonic()
         try:
-            command = await asyncio.wait_for(agent.queue.get(), timeout=20)
+            command = await asyncio.wait_for(agent.queue.get(), timeout=15)
         except TimeoutError:
             return web.json_response({"stop": False, "job": None})
         return web.json_response(command)

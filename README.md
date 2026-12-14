@@ -1,7 +1,7 @@
 # distributed-denial-of-service
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-64-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-119-brightgreen)](tests/)
 [![CI](https://github.com/erkanrzgc/distributed-denial-of-service/actions/workflows/ci.yml/badge.svg)](https://github.com/erkanrzgc/distributed-denial-of-service/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![TUI](https://img.shields.io/badge/TUI-Textual-purple?logo=textual)](https://textual.textualize.io/)
@@ -21,8 +21,8 @@ multiple hosts. Measured in the included Docker lab:
 | UDP flood, 8 workers | ~290k pps sender |
 | SYN flood, 8 workers | ~200k pps sender |
 | HTTP/1.1 stress, keep-alive | ~26k RPS, p95 16 ms |
-| HTTP/2 stress (TLS) | ~2.5k RPS |
-| Current direct HTTP stress vs Python origin | ~2.5k RPS, p95 170 ms |
+| HTTP/2 stress (TLS) | ~1.5–2.5k RPS |
+| Current direct HTTP stress vs Python origin | ~1.5–2.5k RPS, p95 170 ms |
 
 Packet transmission uses `sendmmsg(2)` with pre-built frames and worker
 processes. HTTP uses a raw HTTP/1.1 client over uvloop with persistent

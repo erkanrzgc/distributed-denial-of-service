@@ -25,7 +25,7 @@ async def test_layer7_records_statuses():
     try:
         await asyncio.wait_for(
             Layer7Attack(session, None).start(
-                target=url, rate=500, concurrent=4, max_requests=5, do_post=False, random_params=False
+                target=url, rate=500, concurrent=4, max_requests=5, do_post=False, random_params=False, routes=["/"]
             ),
             timeout=5,
         )
@@ -99,3 +99,16 @@ def test_monitor_pipeline_processes_packets():
     assert monitor.get_stats()["unique_ips"] == 1
     assert events
     assert monitor.get_top_ips()
+
+
+@pytest.mark.asyncio
+async def test_tui_mounts_and_navigates():
+    from ui.app import DDoSToolkitApp
+
+    app = DDoSToolkitApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause(0.2)
+        assert type(app.screen).__name__ == "MainMenuScreen"
+        await pilot.press("a")
+        await pilot.pause(0.2)
+        assert type(app.screen).__name__ == "AttackMenuScreen"

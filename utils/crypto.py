@@ -14,19 +14,21 @@ class ProofOfWorkChallenge:
     challenge: str
     difficulty: int
     created_at: float
+    ttl: float = 300.0
 
     def verify(self, solution: str) -> bool:
-        if time.time() - self.created_at > 300:
+        if time.time() - self.created_at > self.ttl:
             return False
         target = "0" * self.difficulty
         return hashlib.sha256(f"{self.challenge}:{solution}".encode()).hexdigest().startswith(target)
 
     @classmethod
-    def create(cls, difficulty: int = 4) -> "ProofOfWorkChallenge":
+    def create(cls, difficulty: int = 4, ttl: float = 300.0) -> "ProofOfWorkChallenge":
         return cls(
             challenge=secrets.token_hex(16),
             difficulty=difficulty,
             created_at=time.time(),
+            ttl=ttl,
         )
 
     def to_dict(self) -> dict:

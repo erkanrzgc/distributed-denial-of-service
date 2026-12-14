@@ -96,7 +96,11 @@ class Layer7Attack(BaseAttacker):
                         self.session.stats.packets_received += 1
                         self.session.stats.bytes_received += len(content)
                         self.session.stats.bytes_sent += len(url) + 128
-                        self.session.stats.passed_count += 1
+                        if response.status >= 400:
+                            self.session.stats.errors += 1
+                            errors[f"http_status:{response.status}"] += 1
+                        else:
+                            self.session.stats.passed_count += 1
                 except TimeoutError:
                     self.session.stats.errors += 1
                     errors["timeout"] += 1
