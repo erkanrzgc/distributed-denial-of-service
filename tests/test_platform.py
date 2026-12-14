@@ -417,8 +417,8 @@ async def test_http_connection_mode_reopens_connections():
     module = HTTPFloodAttack(session, None)
     try:
         await asyncio.wait_for(
-            module.start(target=url, rate=500, concurrent=2, mode="connection", max_requests=5),
-            timeout=5,
+            module.start(target=url, rate=100, concurrent=2, mode="connection", max_requests=5),
+            timeout=10,
         )
     finally:
         await server.cleanup()

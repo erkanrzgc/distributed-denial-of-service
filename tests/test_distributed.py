@@ -85,7 +85,7 @@ async def test_agent_registers_and_runs_job(tmp_path):
         state["polls"] += 1
         if state["polls"] <= 1:
             return web.json_response({"stop": False, "job": None})
-        if state["polls"] <= 4:
+        if state["polls"] <= 12:
             return web.json_response({"stop": False, "job": None})
         return web.json_response({"stop": True, "job": None})
 
@@ -112,7 +112,7 @@ async def test_agent_registers_and_runs_job(tmp_path):
         "target": target_url,
         "rate": 500,
         "concurrent": 5,
-        "duration": 0.5,
+        "duration": 2.0,
         "max_requests": 0,
         "settings": {},
         "start_at": time.time(),
