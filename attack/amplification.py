@@ -26,6 +26,7 @@ class AmplificationAttack(BaseAttacker):
         batch: int = 0,
         max_packets: int = 0,
         duration: float = 0.0,
+        qname: str = "",
         **kwargs: Any,
     ) -> None:
         service = service.lower()
@@ -50,5 +51,6 @@ class AmplificationAttack(BaseAttacker):
             source_ip=resolve_ipv4(victim),
             max_packets=max_packets,
             duration=duration,
+            qname=qname,
         )
         await run_job(self.session, job)

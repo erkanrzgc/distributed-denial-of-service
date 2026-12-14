@@ -9,7 +9,9 @@
   Single-process lab throughput is ~240k pps; 8 workers reach ~290k UDP pps.
 - Added a raw HTTP/1.1 stress engine on uvloop with keep-alive, connection mode,
   worker processes, cache busting, shared latency histogram and HTTP/2 support.
-- Real reflection payloads for DNS, NTP, SSDP and memcached.
+- Real reflection payloads for DNS, NTP, SSDP and memcached, with victim-owned
+  DNS suffixes (`--qname`).
+- Stateless TCP ACK and RST flood vectors.
 
 ### Safety and correctness
 

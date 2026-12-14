@@ -19,7 +19,19 @@ from observer.client import ObserverClient, ObserverError
 
 HTTP_SCENARIOS = {"http", "http_flood", "http-flood", "layer7"}
 SLOW_SCENARIOS = {"slowloris", "slow_read", "slow-read"}
-L3_L4_SCENARIOS = {"syn_flood", "syn-flood", "udp_flood", "udp-flood", "icmp_flood", "icmp-flood", "amplification"}
+L3_L4_SCENARIOS = {
+    "syn_flood",
+    "syn-flood",
+    "ack_flood",
+    "ack-flood",
+    "rst_flood",
+    "rst-flood",
+    "udp_flood",
+    "udp-flood",
+    "icmp_flood",
+    "icmp-flood",
+    "amplification",
+}
 PASSIVE_SCENARIOS = {"detection", "passive_detection", "passive-detection"}
 
 
@@ -37,6 +49,10 @@ SCENARIO_MODULES = {
     "udp_flood": "udp_flood",
     "icmp-flood": "icmp_flood",
     "icmp_flood": "icmp_flood",
+    "ack-flood": "ack_flood",
+    "ack_flood": "ack_flood",
+    "rst-flood": "rst_flood",
+    "rst_flood": "rst_flood",
     "amplification": "amplification",
 }
 

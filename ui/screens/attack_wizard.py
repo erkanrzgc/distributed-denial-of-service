@@ -51,6 +51,8 @@ class AttackWizardScreen(Screen):
         attack_options = [
             ("http_flood", "http_flood"),
             ("syn_flood", "syn_flood"),
+            ("ack_flood", "ack_flood"),
+            ("rst_flood", "rst_flood"),
             ("udp_flood", "udp_flood"),
             ("slowloris", "slowloris"),
             ("slow_read", "slow_read"),

@@ -26,7 +26,19 @@ from engines.packet.runner import AMP_SERVICES
 from utils.packet import PacketCrafter
 
 HTTP_SCENARIOS = {"http", "http_flood", "http-flood"}
-PACKET_SCENARIOS = {"syn_flood", "syn-flood", "udp_flood", "udp-flood", "icmp_flood", "icmp-flood", *AMP_SERVICES}
+PACKET_SCENARIOS = {
+    "syn_flood",
+    "syn-flood",
+    "ack_flood",
+    "ack-flood",
+    "rst_flood",
+    "rst-flood",
+    "udp_flood",
+    "udp-flood",
+    "icmp_flood",
+    "icmp-flood",
+    *AMP_SERVICES,
+}
 
 
 class Agent:
@@ -95,9 +107,13 @@ class Agent:
                 ok, reason = PacketCrafter.ensure_privileges()
                 if not ok:
                     raise RuntimeError(reason)
-                vector = {"syn_flood": "syn", "udp_flood": "udp", "icmp_flood": "icmp"}.get(
-                    scenario.replace("-", "_"), scenario.replace("-", "_")
-                )
+                vector = {
+                    "syn_flood": "syn",
+                    "ack_flood": "ack",
+                    "rst_flood": "rst",
+                    "udp_flood": "udp",
+                    "icmp_flood": "icmp",
+                }.get(scenario.replace("-", "_"), scenario.replace("-", "_"))
                 if vector in AMP_SERVICES:
                     job_target = resolve_ipv4(target)
                     reflector = str(settings.get("reflector_ip") or "")

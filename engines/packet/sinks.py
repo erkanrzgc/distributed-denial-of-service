@@ -37,6 +37,7 @@ class SinkConfig:
     batch: int
     seed: int
     rate: float = 0.0
+    qname: str = ""
 
 
 class BaseSink:
@@ -69,7 +70,8 @@ class BaseSink:
             try:
                 for index in range(count):
                     offset = ((start + index) % self.window) * self.frame_len
-                    sent += self.sock.send(self.buffer[offset : offset + self.frame_len])
+                    if self.sock.send(self.buffer[offset : offset + self.frame_len]):
+                        sent += 1
             except BlockingIOError:
                 return sent, socket.EAGAIN
             except OSError as exc:
@@ -132,14 +134,14 @@ class RawSink(BaseSink):
         return frames.random_public_ip(self.rng)
 
     def _segment_len(self) -> int:
-        if self.config.vector == "syn":
+        if self.config.vector in {"syn", "ack", "rst"}:
             return 20
         if self.config.vector == "icmp":
             return 8 + min(self.config.payload_size, 1400)
         if self.config.vector == "udp":
             return 8 + min(self.config.payload_size, 1400)
         service = self.config.vector
-        probe = frames.payload_for(service, self.rng, self.config.payload_size)
+        probe = frames.payload_for(service, self.rng, self.config.payload_size, self.config.qname)
         return 8 + len(probe)
 
     def _build_frame(self) -> bytes:
@@ -154,6 +156,14 @@ class RawSink(BaseSink):
         if vector == "syn":
             segment = frames.tcp_syn_segment(sport, cfg.port, self.rng.randrange(1 << 32), src, dst)
             packet = frames.ip_packet(dst, socket.IPPROTO_TCP, segment, src=src, ident=ident)
+        elif vector == "ack":
+            segment = frames.ack_segment(
+                sport, cfg.port, self.rng.randrange(1 << 32), self.rng.randrange(1 << 32), src, dst
+            )
+            packet = frames.ip_packet(dst, socket.IPPROTO_TCP, segment, src=src, ident=ident)
+        elif vector == "rst":
+            segment = frames.rst_segment(sport, cfg.port, self.rng.randrange(1 << 32), src, dst)
+            packet = frames.ip_packet(dst, socket.IPPROTO_TCP, segment, src=src, ident=ident)
         elif vector == "icmp":
             payload = bytes(min(cfg.payload_size, 1400))
             segment = frames.icmp_echo(payload, self.rng.randrange(65536), self.rng.randrange(65536))
@@ -163,7 +173,7 @@ class RawSink(BaseSink):
             segment = frames.udp_segment(sport, cfg.port, payload, src, dst)
             packet = frames.ip_packet(dst, socket.IPPROTO_UDP, segment, src=src, ident=ident)
         else:
-            payload = frames.payload_for(vector, self.rng, cfg.payload_size)
+            payload = frames.payload_for(vector, self.rng, cfg.payload_size, cfg.qname)
             source_port = 1900 if vector == "ssdp" else sport
             segment = frames.udp_segment(source_port, cfg.port, payload, src, dst)
             packet = frames.ip_packet(dst, socket.IPPROTO_UDP, segment, src=src, ident=ident)

@@ -29,8 +29,10 @@ manifests for anything repeated or important.
 ## Choosing load
 
 - Start at 10–100 RPS / 1–5k pps and watch target health.
-- HTTP is usually the safest WAN vector. SYN/UDP are more likely to hit
+- HTTP is usually the safest WAN vector. SYN/ACK/RST/UDP are more likely to hit
   upstream policers or NAT state.
+- ACK flood is cheap and stateless but looks like return traffic; it bypasses
+  SYN-cookie protections without completing a handshake.
 - CDN-fronted sites absorb L3/L4 at the edge; L7 reaches the edge, not the
   origin. Slowloris/slow-read only work against origin servers.
 - Keep `--duration` finite. The runner aborts on three failed health checks or

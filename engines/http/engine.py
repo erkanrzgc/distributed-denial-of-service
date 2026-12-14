@@ -530,10 +530,14 @@ async def run_job(session: Any, job: HttpJob) -> dict[str, Any]:
     started = time.monotonic()
     session._latency_hist = RemoteHistogram(latency, workers)
     try:
-        deadline = started + 30
+        deadline = started + 10
         while ready.value < workers and not stop.is_set():
             if time.monotonic() > deadline:
                 session.fail("http workers failed to start")
+                return {"ok": False}
+            if any(not process.is_alive() for process in processes):
+                session.fail("an http worker died during startup")
+                stop.set()
                 return {"ok": False}
             await asyncio.sleep(0.02)
         start.set()

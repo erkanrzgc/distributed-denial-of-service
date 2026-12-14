@@ -217,10 +217,13 @@ class Master:
         return web.json_response(result)
 
 
-def create_app(token: str) -> web.Application:
-    master = Master(token)
+MASTER_KEY = web.AppKey("master", Master)
+
+
+def create_app(token: str, store: ReportStore | None = None) -> web.Application:
+    master = Master(token, store)
     app = web.Application(client_max_size=1024 * 1024)
-    app["master"] = master
+    app[MASTER_KEY] = master
     app.router.add_post("/v1/agents/register", master.register)
     app.router.add_get("/v1/agents/{agent_id}/poll", master.poll)
     app.router.add_post("/v1/agents/{agent_id}/stats", master.stats)

@@ -81,6 +81,31 @@ def tcp_syn_segment(src_port: int, dst_port: int, seq: int, src: bytes, dst: byt
     return header[:16] + struct.pack("!H", value) + header[18:]
 
 
+def tcp_control_segment(src_port: int, dst_port: int, seq: int, ack: int, flags: int, src: bytes, dst: bytes) -> bytes:
+    header = struct.pack(
+        "!HHIIBBHHH",
+        src_port,
+        dst_port,
+        seq & 0xFFFFFFFF,
+        ack & 0xFFFFFFFF,
+        0x50,
+        flags,
+        64240,
+        0,
+        0,
+    )
+    value = checksum(_pseudo_header(src, dst, socket.IPPROTO_TCP, len(header)) + header)
+    return header[:16] + struct.pack("!H", value) + header[18:]
+
+
+def ack_segment(src_port: int, dst_port: int, seq: int, ack: int, src: bytes, dst: bytes) -> bytes:
+    return tcp_control_segment(src_port, dst_port, seq, ack, 0x10, src, dst)
+
+
+def rst_segment(src_port: int, dst_port: int, seq: int, src: bytes, dst: bytes) -> bytes:
+    return tcp_control_segment(src_port, dst_port, seq, 0, 0x04, src, dst)
+
+
 def icmp_echo(payload: bytes, ident: int, seq: int) -> bytes:
     header = struct.pack("!BBHHH", 8, 0, 0, ident & 0xFFFF, seq & 0xFFFF)
     value = checksum(header + payload)
@@ -97,9 +122,10 @@ def random_public_ip(rng: random.Random) -> str:
             return candidate
 
 
-def payload_for(service: str, rng: random.Random, size: int = 64) -> bytes:
+def payload_for(service: str, rng: random.Random, size: int = 64, qname: str = "") -> bytes:
     if service == "dns":
-        qname = f"{rng.randrange(1 << 32):08x}.ddos.test"
+        suffix = qname.strip(".") or "ddos.test"
+        qname = f"{rng.randrange(1 << 32):08x}.{suffix}"
         encoded = b"".join(bytes([len(part)]) + part.encode() for part in qname.split(".")) + b"\x00"
         return struct.pack("!HHHHHH", rng.randrange(65536), 0x0100, 1, 0, 0, 0) + encoded + struct.pack("!HH", 1, 1)
     if service == "ntp":
