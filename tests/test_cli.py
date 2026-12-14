@@ -76,6 +76,6 @@ def test_report_show_and_export(tmp_path, monkeypatch):
 
 
 def test_demo_runs():
-    result = CliRunner().invoke(ddos.cli, ["demo", "-d", "1s", "-r", "200", "-c", "20"])
-    assert result.exit_code == 0
+    result = CliRunner().invoke(ddos.cli, ["demo", "-d", "2s", "-r", "200", "-c", "20"])
+    assert result.exit_code == 0, result.output
     assert "demo:" in result.output

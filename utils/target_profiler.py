@@ -40,6 +40,10 @@ WAF_SIGNATURES: dict[str, dict[str, str | None]] = {
 }
 
 
+TECH_SIGNATURES = {name: {key.lower(): value for key, value in sigs.items()} for name, sigs in TECH_SIGNATURES.items()}
+WAF_SIGNATURES = {name: {key.lower(): value for key, value in sigs.items()} for name, sigs in WAF_SIGNATURES.items()}
+
+
 class TargetProfile:
     def __init__(self):
         self.url: str = ""
@@ -136,6 +140,10 @@ async def scan_target(url: str, scan_ports: bool = True, timeout: float = 10.0) 
                 profile.powered_by = resp.headers.get("X-Powered-By", resp.headers.get("x-powered-by", ""))
 
                 profile.cookies = {k: v.value for k, v in resp.cookies.items()}
+                for cookie_name in profile.cookies:
+                    for waf_name, waf_sigs in WAF_SIGNATURES.items():
+                        if cookie_name.lower() in waf_sigs and waf_name not in profile.waf:
+                            profile.waf.append(waf_name)
 
                 if resp.status == 429 or resp.status == 403:
                     profile.rate_limited = True

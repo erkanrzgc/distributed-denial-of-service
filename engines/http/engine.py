@@ -492,6 +492,15 @@ def _sum_slots(array: Any, slots: int, workers: int) -> list[int]:
 
 async def run_job(session: Any, job: HttpJob) -> dict[str, Any]:
     job = job.normalized()
+    # Pre-import optional modules in the parent so forked workers don't run
+    # import machinery in a copy of a multi-threaded process (avoids rare
+    # fork/import deadlocks under pytest and other hosts).
+    try:
+        import uvloop  # noqa: F401
+    except ImportError:
+        pass
+    if job.http2:
+        import httpx  # noqa: F401
     ctx = mp.get_context("fork")
     workers = job.workers
     attempts = ctx.Array("Q", workers, lock=False)
@@ -530,7 +539,7 @@ async def run_job(session: Any, job: HttpJob) -> dict[str, Any]:
     started = time.monotonic()
     session._latency_hist = RemoteHistogram(latency, workers)
     try:
-        deadline = started + 10
+        deadline = started + 30
         while ready.value < workers and not stop.is_set():
             if time.monotonic() > deadline:
                 session.fail("http workers failed to start")
