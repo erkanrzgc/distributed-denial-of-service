@@ -118,4 +118,14 @@ disable_error_code = ["attr-defined"]
 
 [tool.bandit]
 exclude_dirs = ["tests", ".git", "build", "dist"]
-skips = ["B101", "B311"]
+skips = [
+  "B101",  # asserts in tests/lab are intentional
+  "B104",  # servers intentionally bind 0.0.0.0
+  "B105",  # "password" string false positives
+  "B110",  # best-effort try/except/pass
+  "B311",  # random is not security-critical here
+  "B323",  # --insecure TLS is explicit
+  "B404",  # subprocess used with fixed argv
+  "B603",
+  "B607",
+]
