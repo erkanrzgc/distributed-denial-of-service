@@ -123,6 +123,7 @@ skips = [
   "B104",  # servers intentionally bind 0.0.0.0
   "B105",  # "password" string false positives
   "B110",  # best-effort try/except/pass
+  "B310",  # urllib called with fixed http URLs
   "B311",  # random is not security-critical here
   "B323",  # --insecure TLS is explicit
   "B404",  # subprocess used with fixed argv
