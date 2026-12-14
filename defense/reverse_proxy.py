@@ -154,8 +154,6 @@ class ReverseProxy(BaseDefender):
             },
         )
         decision = self._chain.evaluate(context)
-        if decision.action == DecisionAction.THROTTLE and self._throttle_delay:
-            await asyncio.sleep(self._throttle_delay)
         if decision.action != DecisionAction.ALLOW:
             if decision.action == DecisionAction.BLOCK:
                 self._stats["blocked"] += 1
@@ -177,7 +175,10 @@ class ReverseProxy(BaseDefender):
             self._notify_observer(request, decision.component, decision.action.value)
             if decision.action == DecisionAction.CHALLENGE:
                 return web.json_response(decision.details, status=decision.status)
-            return web.Response(status=decision.status, text=decision.reason)
+            if decision.action == DecisionAction.BLOCK:
+                return web.Response(status=decision.status, text=decision.reason)
+            if self._throttle_delay:
+                await asyncio.sleep(self._throttle_delay)
 
         target_url = self._backend_url + request.path_qs
         backend = urlsplit(self._backend_url)

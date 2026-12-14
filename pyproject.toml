@@ -81,7 +81,7 @@ omit = ["tests/*", "ui/*", "lab/*"]
 [tool.coverage.report]
 show_missing = true
 skip_covered = true
-fail_under = 50
+fail_under = 70
 
 [tool.ruff]
 line-length = 120

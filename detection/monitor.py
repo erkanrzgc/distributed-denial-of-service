@@ -144,8 +144,10 @@ class TrafficMonitor(BaseDetector):
             "traffic": list(self._traffic_log)[-200:],
         }
         try:
-            result = self.pipeline.process(metrics)
-            self.session.update_stats(rate_hits=len(result.get("anomalies") or []))
+            pipeline = getattr(self, "pipeline", None)
+            if pipeline is not None:
+                result = pipeline.process(metrics)
+                self.session.update_stats(rate_hits=len(result.get("anomalies") or []))
         except Exception as exc:
             logger.debug("detection_pipeline_error", error=str(exc))
         (self.event_bus or event_bus).publish_sync(
