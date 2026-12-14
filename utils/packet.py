@@ -40,7 +40,10 @@ class PacketCrafter:
     @classmethod
     def init(cls) -> None:
         try:
-            from scapy.all import ICMP, IP, TCP, UDP, Ether, Raw, conf
+            from scapy.config import conf
+            from scapy.layers.inet import ICMP, IP, TCP, UDP
+            from scapy.layers.l2 import Ether
+            from scapy.packet import Raw
 
             cls.conf = conf
             cls.IP = IP

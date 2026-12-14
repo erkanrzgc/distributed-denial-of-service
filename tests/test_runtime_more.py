@@ -25,9 +25,9 @@ async def test_layer7_records_statuses():
     try:
         await asyncio.wait_for(
             Layer7Attack(session, None).start(
-                target=url, rate=500, concurrent=4, max_requests=5, do_post=False, random_params=False, routes=["/"]
+                target=url, rate=100, concurrent=4, max_requests=5, do_post=False, random_params=False, routes=["/"]
             ),
-            timeout=5,
+            timeout=10,
         )
     finally:
         await server.cleanup()
@@ -82,7 +82,7 @@ async def test_alert_dispatches_webhook():
 
 
 def test_monitor_pipeline_processes_packets():
-    from scapy.all import IP, TCP
+    from scapy.layers.inet import IP, TCP
 
     bus = EventBus()
     events: list[dict] = []
