@@ -49,8 +49,41 @@ def attack() -> None:
 @click.option("--duration", "-d", default="0", help="Duration: 30s, 5m, 1h, or seconds (0=unlimited)")
 @click.option("--requests", "-n", default=0, type=int, help="Stop after N requests")
 @click.option("--ramp-up", default="", help="Ramp-up: start:end:duration (e.g. 10:100:30s)")
+@click.option("--workers", "-w", default=4, type=int, help="Worker processes")
+@click.option(
+    "--mode",
+    default="request",
+    type=click.Choice(["request", "connection"]),
+    help="Keep-alive requests or connection churn",
+)
+@click.option("--path", default="/", help="Request path")
+@click.option("--body", default="", help="Request body")
+@click.option("--header", "header_items", multiple=True, help="Extra header: 'Name: value'")
+@click.option("--cache-bust/--no-cache-bust", default=True, help="Random query token to defeat caches")
+@click.option("--timeout", default=30.0, type=float, help="Per-request timeout (seconds)")
+@click.option("--insecure", is_flag=True, help="Disable TLS verification")
+@click.option("--http2", is_flag=True, help="Use HTTP/2 (needs the stress extra)")
 def http_flood_cmd(
-    target: str, port: int, rate: int, concurrent: int, method: str, duration: str, requests: int, ramp_up: str
+    target: str,
+    port: int,
+    rate: int,
+    concurrent: int,
+    method: str,
+    duration: str,
+    requests: int,
+    ramp_up: str,
+    workers: int,
+    mode: str,
+    path: str,
+    body: str,
+    header_items: tuple[str, ...],
+    cache_bust: bool,
+    timeout: float,
+    insecure: bool,
+    http2: bool,
+    assert_p95: float,
+    assert_error_rate: float,
+    assert_min_rps: float,
 ) -> None:
     from attack.http_flood import HTTPFloodAttack
 
@@ -68,6 +101,15 @@ def http_flood_cmd(
         ramp_start=ramp[0],
         ramp_end=ramp[1],
         ramp_duration=ramp[2],
+        workers=workers,
+        mode=mode,
+        path=path,
+        body=body,
+        headers=_parse_headers(header_items),
+        cache_bust=cache_bust,
+        request_timeout=timeout,
+        verify_tls=not insecure,
+        http2=http2,
     )
 
 
@@ -245,9 +287,44 @@ def stress() -> None:
 @click.option("--requests", "-n", default=0, type=int, help="Stop after N requests")
 @click.option("--ramp-up", default="", help="Ramp: start:end:duration (10:100:30s)")
 @click.option("--rate", "-r", default=100, type=int, help="Requests per second")
-@click.option("--method", "-m", default="GET", type=click.Choice(["GET", "POST", "PUT", "PATCH", "DELETE"]))
+@click.option("--method", "-m", default="GET", type=click.Choice(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]))
+@click.option("--workers", "-w", default=4, type=int, help="Worker processes")
+@click.option(
+    "--mode",
+    default="request",
+    type=click.Choice(["request", "connection"]),
+    help="Keep-alive requests or connection churn",
+)
+@click.option("--path", default="/", help="Request path")
+@click.option("--body", default="", help="Request body")
+@click.option("--header", "header_items", multiple=True, help="Extra header: 'Name: value'")
+@click.option("--cache-bust/--no-cache-bust", default=True, help="Random query token to defeat caches")
+@click.option("--timeout", default=30.0, type=float, help="Per-request timeout (seconds)")
+@click.option("--insecure", is_flag=True, help="Disable TLS verification")
+@click.option("--http2", is_flag=True, help="Use HTTP/2 (needs the stress extra)")
+@click.option("--assert-p95", default=0.0, type=float, help="Fail if p95 latency exceeds this (ms)")
+@click.option("--assert-error-rate", default=0.0, type=float, help="Fail if error rate exceeds this (percent)")
+@click.option("--assert-min-rps", default=0.0, type=float, help="Fail if achieved RPS is below this")
 def stress_http(
-    target: str, concurrent: int, duration: str, requests: int, ramp_up: str, rate: int, method: str
+    target: str,
+    concurrent: int,
+    duration: str,
+    requests: int,
+    ramp_up: str,
+    rate: int,
+    method: str,
+    workers: int,
+    mode: str,
+    path: str,
+    body: str,
+    header_items: tuple[str, ...],
+    cache_bust: bool,
+    timeout: float,
+    insecure: bool,
+    http2: bool,
+    assert_p95: float,
+    assert_error_rate: float,
+    assert_min_rps: float,
 ) -> None:
     from attack.http_flood import HTTPFloodAttack
 
@@ -264,6 +341,20 @@ def stress_http(
         ramp_start=ramp[0],
         ramp_end=ramp[1],
         ramp_duration=ramp[2],
+        workers=workers,
+        mode=mode,
+        path=path,
+        body=body,
+        headers=_parse_headers(header_items),
+        cache_bust=cache_bust,
+        request_timeout=timeout,
+        verify_tls=not insecure,
+        http2=http2,
+        _assertions={
+            "p95": assert_p95,
+            "error_rate": assert_error_rate,
+            "min_rps": assert_min_rps,
+        },
     )
 
 
@@ -632,6 +723,16 @@ def recon_cmd(target: str, no_ports: bool) -> None:
     click.echo()
 
 
+def _parse_headers(items: tuple[str, ...]) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    for item in items:
+        if ":" not in item:
+            raise click.BadParameter(f"header must be 'Name: value': {item}")
+        key, value = item.split(":", 1)
+        headers[key.strip()] = value.strip()
+    return headers
+
+
 def _parse_value(v: str):
     if v.lower() in ("true", "yes"):
         return True
@@ -690,6 +791,7 @@ def _run_attack(cls, target: str, **kwargs):
     from core.targets import TargetLimits, TargetRegistry, make_ephemeral_lab_target
 
     duration = float(kwargs.pop("duration", 0) or get_config().attack.default_duration)
+    assertions = kwargs.pop("_assertions", {})
     kwargs["duration"] = duration
     registry_ = None
     profile = "lab"
@@ -753,8 +855,28 @@ def _run_attack(cls, target: str, **kwargs):
 
     log_path = create_log(target, "scenario", cls.name)
     write_session_summary(log_path, result)
+    failed_assertions = _check_assertions(result, assertions)
+    if failed_assertions:
+        for failure in failed_assertions:
+            click.echo(f"assertion failed: {failure}", err=True)
+        raise click.exceptions.Exit(3)
     if not result.get("pass"):
         raise click.exceptions.Exit(2)
+
+
+def _check_assertions(result: dict, thresholds: dict) -> list[str]:
+    failures: list[str] = []
+    if not thresholds:
+        return failures
+    metrics = result.get("metrics") or {}
+    latency = metrics.get("latency_ms") or {}
+    if thresholds.get("p95") and latency.get("p95", 0) > thresholds["p95"]:
+        failures.append(f"p95 {latency.get('p95', 0):.1f}ms > {thresholds['p95']}ms")
+    if thresholds.get("error_rate") and metrics.get("error_rate_percent", 0) > thresholds["error_rate"]:
+        failures.append(f"error rate {metrics.get('error_rate_percent', 0):.2f}% > {thresholds['error_rate']}%")
+    if thresholds.get("min_rps") and metrics.get("achieved_rps", 0) < thresholds["min_rps"]:
+        failures.append(f"achieved {metrics.get('achieved_rps', 0):.2f} RPS < {thresholds['min_rps']}")
+    return failures
 
 
 def _print_run_result(result: dict) -> None:

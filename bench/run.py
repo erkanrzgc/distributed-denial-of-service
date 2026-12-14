@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import Any
 
 from core.session import Session
+from engines.http import HttpJob
+from engines.http import run_job as run_http_job
 from engines.packet import make_job, run_job
 
 RESULTS = Path("bench/results")
@@ -33,6 +35,7 @@ UDP_STATS = os.environ.get("BENCH_UDP_STATS", f"http://{UDP_TARGET}:8091/stats")
 SYN_TARGET = os.environ.get("BENCH_SYN_TARGET", "172.30.0.20")
 SYN_PORT = int(os.environ.get("BENCH_SYN_PORT", "8082"))
 SYN_STATS = os.environ.get("BENCH_SYN_STATS", f"http://{SYN_TARGET}:8090/stats")
+HTTP_TARGET = os.environ.get("BENCH_HTTP_TARGET", "http://172.30.0.15:80")
 
 
 @dataclass
@@ -103,6 +106,38 @@ async def packet_case(name: str, rate: int, workers: int, seconds: float) -> Res
     )
 
 
+async def http_case(rate: int, workers: int, seconds: float) -> Result:
+    job = HttpJob(
+        url=HTTP_TARGET,
+        rate=rate,
+        concurrent=max(20, workers * 50),
+        workers=workers,
+        duration=seconds,
+    )
+    session = Session(module="http", target=HTTP_TARGET)
+    session.start()
+    started = time.monotonic()
+    await run_http_job(session, job)
+    elapsed = max(0.001, time.monotonic() - started)
+    attempted = session.stats.requests_attempted
+    success = session.stats.passed_count
+    latency = session._latency_hist
+    assert latency is not None
+    return Result(
+        name=f"http p95={latency.pct(95):.0f}ms",
+        rate=rate,
+        workers=workers,
+        seconds=elapsed,
+        sent=success,
+        attempts=attempted,
+        errors=session.stats.errors,
+        sender_pps=success / elapsed,
+        target_rx=success,
+        target_pps=success / elapsed,
+        delivery_percent=(success / attempted * 100) if attempted else 0.0,
+    )
+
+
 def git_commit() -> str:
     try:
         return subprocess.run(
@@ -118,6 +153,9 @@ async def main_async(args: argparse.Namespace) -> list[Result]:
         for rate in args.rates:
             results.append(await packet_case("udp", rate, args.workers, args.seconds))
             results.append(await packet_case("syn", rate, args.workers, args.seconds))
+    if args.suite in {"http", "all"}:
+        for rate in args.http_rates:
+            results.append(await http_case(rate, args.workers, args.seconds))
     return results
 
 
@@ -143,6 +181,7 @@ def main() -> int:
     parser.add_argument("--seconds", type=float, default=2.0)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--rates", type=int, nargs="+", default=[10_000, 100_000])
+    parser.add_argument("--http-rates", type=int, nargs="+", default=[5_000, 20_000])
     parser.add_argument("--min-delivery", type=float, default=20.0)
     args = parser.parse_args()
 

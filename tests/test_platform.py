@@ -356,3 +356,72 @@ async def test_observer_correlates_metrics_by_run_id():
     assert metrics["packets_observed"] >= 4
     assert metrics["protocol_counts"]["tcp"] >= 4
     assert metrics["detection_events"][0]["event"] == "anomaly"
+
+
+@pytest.mark.asyncio
+async def test_http_engine_tracks_status_and_latency():
+    calls = 0
+
+    async def handler(request):
+        nonlocal calls
+        calls += 1
+        return web.Response(status=200 if calls % 2 else 500, text="x")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    server, url = await _start_app(app)
+    session = Session(module="http_flood", target=url)
+    module = HTTPFloodAttack(session, None)
+    try:
+        await asyncio.wait_for(module.start(target=url, rate=500, concurrent=4, max_requests=6), timeout=5)
+    finally:
+        await server.cleanup()
+    assert session.stats.requests_attempted == 6
+    assert session.stats.passed_count == 3
+    assert session.stats.errors == 3
+    assert session.stats.status_codes == {200: 3, 500: 3}
+    assert session._latency_hist is not None and session._latency_hist.count == 6
+
+
+@pytest.mark.asyncio
+async def test_http_engine_max_requests_is_exact_across_workers():
+    async def handler(request):
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    server, url = await _start_app(app)
+    session = Session(module="http_flood", target=url)
+    module = HTTPFloodAttack(session, None)
+    try:
+        await asyncio.wait_for(module.start(target=url, rate=1000, concurrent=8, workers=3, max_requests=10), timeout=5)
+    finally:
+        await server.cleanup()
+    assert session.stats.requests_attempted == 10
+
+
+@pytest.mark.asyncio
+async def test_http_connection_mode_reopens_connections():
+    peers: set[Any] = set()
+
+    async def handler(request):
+        transport = request.transport
+        if transport is not None:
+            peers.add(transport.get_extra_info("peername"))
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    server, url = await _start_app(app)
+    session = Session(module="http_flood", target=url)
+    module = HTTPFloodAttack(session, None)
+    try:
+        await asyncio.wait_for(
+            module.start(target=url, rate=500, concurrent=2, mode="connection", max_requests=5),
+            timeout=5,
+        )
+    finally:
+        await server.cleanup()
+    assert session.stats.requests_attempted == 5
+    assert session.stats.passed_count == 5
+    assert len(peers) >= 2

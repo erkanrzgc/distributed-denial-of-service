@@ -27,6 +27,20 @@ services:
     read_only: true
     tmpfs: [/tmp]
 
+  bench-web:
+    image: nginx:alpine
+    networks: {labnet: {ipv4_address: 172.30.0.15}}
+    read_only: true
+    tmpfs: [/var/cache/nginx, /var/run, /tmp]
+    profiles: [bench, tools]
+
+  bench-h2:
+    build: {context: ., dockerfile: bench/Dockerfile.h2}
+    networks: {labnet: {ipv4_address: 172.30.0.16}}
+    read_only: true
+    tmpfs: [/var/cache/nginx, /var/run, /tmp]
+    profiles: [bench, tools]
+
   reverse-proxy:
     build: {context: ., dockerfile: Dockerfile.lab}
     command: ["defend", "proxy", "--listen", "0.0.0.0:8080", "--backend", "http://target-web:8080", "--rate-limit", "20", "--observer", "http://observer:9080"]
