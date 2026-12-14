@@ -163,3 +163,47 @@ def test_challenge_cleanup_expired():
     defender._cleanup_expired()
     assert "2.2.2.2" not in defender._pending_challenges
     assert "3.3.3.3" not in defender._verified_ips
+
+
+@pytest.mark.asyncio
+async def test_proxy_auto_challenge_roundtrip():
+    from defense.reverse_proxy import ReverseProxy
+    from tests.test_platform import _free_port, _start_app, _wait_port
+    from utils.crypto import ProofOfWorkChallenge, solve_pow
+
+    async def backend(request):
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/", backend)
+    server, url = await _start_app(app)
+    session = Session(module="reverse_proxy")
+    proxy = ReverseProxy(session, None)
+    port = _free_port()
+    task = asyncio.create_task(
+        proxy.run(
+            listen=f"127.0.0.1:{port}",
+            backend=url,
+            rate_limit=10_000,
+            challenge_enabled=True,
+            challenge_mode="auto",
+        )
+    )
+    try:
+        await _wait_port(port)
+        async with aiohttp.ClientSession() as client:
+            denied = await client.get(f"http://127.0.0.1:{port}/")
+            assert denied.status == 401
+            payload = await denied.json()
+            challenge = ProofOfWorkChallenge(
+                challenge=payload["challenge"], difficulty=payload["difficulty"], created_at=time.time()
+            )
+            solution = solve_pow(challenge)
+            assert solution is not None
+            allowed = await client.get(f"http://127.0.0.1:{port}/", headers={"X-DDoS-Challenge-Solution": solution})
+            assert allowed.status == 200
+    finally:
+        session.stop()
+        await asyncio.wait_for(task, timeout=5)
+        await server.cleanup()
+    assert proxy.get_stats()["challenged"] >= 1

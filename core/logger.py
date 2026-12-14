@@ -1,3 +1,4 @@
+import json
 import logging
 from enum import StrEnum
 
@@ -28,7 +29,7 @@ def setup_logger(
                 structlog.processors.TimeStamper(fmt="iso", utc=True),
                 structlog.processors.StackInfoRenderer(),
                 structlog.processors.format_exc_info,
-                structlog.processors.JSONRenderer(serializer=orjson.dumps),
+                structlog.processors.JSONRenderer(serializer=json.dumps),
             ]
         )
     else:
