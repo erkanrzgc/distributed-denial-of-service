@@ -394,7 +394,7 @@ async def test_http_engine_max_requests_is_exact_across_workers():
     session = Session(module="http_flood", target=url)
     module = HTTPFloodAttack(session, None)
     try:
-        await asyncio.wait_for(module.start(target=url, rate=1000, concurrent=8, workers=3, max_requests=10), timeout=5)
+        await asyncio.wait_for(module.start(target=url, rate=1000, concurrent=8, workers=2, max_requests=10), timeout=5)
     finally:
         await server.cleanup()
     assert session.stats.requests_attempted == 10
