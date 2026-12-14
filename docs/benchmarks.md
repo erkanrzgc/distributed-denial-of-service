@@ -15,6 +15,8 @@ python3 -m bench.run --suite http --seconds 3 --workers 4
 raw data. Exit code is non-zero when packet delivery drops below the configured
 threshold.
 
+ACK/RST are measured by the receiver's TCP InSegs counter the same way as SYN; they are not part of the default table because they add little to the sender-side picture.
+
 ## Reference run (8 vCPU VM, isolated bridge)
 
 | case | requested | sender | target | delivery | errors |
