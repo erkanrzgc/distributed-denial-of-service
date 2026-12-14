@@ -99,11 +99,11 @@ async def check_port(host: str, port: int, timeout: float = 3.0) -> bool:
         return False
 
 
-async def bandwidth_test(target: str, duration: float = 5.0) -> float:
+async def bandwidth_test(target: str, duration: float = 5.0, port: int = 80) -> float:
     start = time.monotonic()
     total_bytes = 0
     try:
-        reader, writer = await asyncio.open_connection(target, 80)
+        _reader, writer = await asyncio.open_connection(target, port)
         payload = b"x" * 65536
         while time.monotonic() - start < duration:
             writer.write(payload)

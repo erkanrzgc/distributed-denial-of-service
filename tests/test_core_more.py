@@ -110,6 +110,7 @@ async def test_check_port_and_bandwidth():
     async def sink(reader, writer):
         while await reader.read(65536):
             pass
+        writer.close()
 
     server = await asyncio.start_server(sink, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
