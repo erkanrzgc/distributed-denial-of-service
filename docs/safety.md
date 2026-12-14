@@ -51,6 +51,13 @@ be routable back to the target path. Docker's bridge isolation rules drop
 foreign-source frames; the lab therefore spoofs inside the bridge /24. Some
 cloud providers and ISPs also apply uRPF; test before a large run.
 
+## Distributed runs
+
+The master does not re-run the manifest safety gate; agents accept the target
+from the master. Put the manifest gate in front (`scenario run`) when you need
+approvals/limits, or keep distributed runs to targets you already authorized.
+Use a secret token and TLS on the master.
+
 ## Reporting
 
 Every run stores settings, safety checks, achieved rate, latency percentiles,
