@@ -229,8 +229,18 @@ class DynamicFirewall(BaseDefender):
 
     def _cancel_unblock_task(self, ip: str) -> None:
         task = self._unblock_tasks.pop(ip, None)
-        if task:
-            task.cancel()
+        if task is None:
+            return
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            # unblock_ip may run through asyncio.to_thread; Task.cancel is not
+            # thread-safe, so hop back to the owning loop.
+            try:
+                loop.call_soon_threadsafe(task.cancel)
+                return
+            except RuntimeError:
+                pass
+        task.cancel()
 
     def _schedule_unblock(self, ip: str) -> None:
         if ip in self._unblock_tasks:
