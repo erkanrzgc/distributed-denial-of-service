@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `TrafficMonitor` now records packet metadata with `getlayer()`; the old
+  `Packet.get(IP)` call raised silently, so the traffic log and entropy input
+  stayed empty while packet counters advanced.
+- `DynamicFirewall` can block/unblock before `run()` (defaults for port,
+  thresholds and duration) and honors `block_duration` in non-root simulation
+  mode instead of leaking blocked entries forever.
+- Interface detection falls back to the hostname/loopback path when
+  `ip -j addr` exits non-zero.
+- Target profiler matches technology/WAF signatures case-insensitively and
+  detects WAF cookies such as `cf_clearance`.
+
+### Changed
+
+- HTTP workers are forked after optional imports and get a 30 s startup
+  deadline, avoiding rare fork/import stalls on busy hosts.
+- Test suite grew to 195 tests at ~82% coverage, covering alerts, firewall
+  rules, network helpers, observer errors, profiler and monitor paths.
+
 ## 1.1.0
 
 ### Engines

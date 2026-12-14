@@ -616,3 +616,20 @@ def test_report_store_prunes_old_runs(tmp_path):
     assert store.prune(retention_days=1) == 1
     assert store.get_run("old") is None
     assert store.get_run("new") is not None
+
+
+def test_build_url_forms():
+    from attack.http_flood import build_url
+
+    assert build_url("example.test", "/x") == "http://example.test/x"
+    assert build_url("example.test", "/x", 443) == "https://example.test/x"
+    assert build_url("example.test", "/x", 8080) == "http://example.test:8080/x"
+    assert build_url("https://example.test/base/", "probe") == "https://example.test/base/probe"
+    assert build_url("https://example.test/base/", "") == "https://example.test/base"
+
+
+@pytest.mark.asyncio
+async def test_http_flood_rejects_nonpositive_rate():
+    session = Session(module="http_flood")
+    await HTTPFloodAttack(session, None).start(target="http://127.0.0.1", rate=0)
+    assert "positive" in (session.error_message or "")

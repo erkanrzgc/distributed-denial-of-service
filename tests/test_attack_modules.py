@@ -72,3 +72,14 @@ async def test_amplification_rejects_bad_service(recorder):
         target="victim", reflector_ip="10.0.0.5", service="bogus"
     )
     assert "unsupported" in (session.error_message or "")
+
+
+@pytest.mark.asyncio
+async def test_amplification_requires_reflector_and_victim():
+    session = Session(module="amp")
+    await amplification.AmplificationAttack(session, None).start(service="dns")
+    assert "reflector" in (session.error_message or "")
+
+    session = Session(module="amp")
+    await amplification.AmplificationAttack(session, None).start(reflector_ip="10.0.0.5", service="dns")
+    assert "victim" in (session.error_message or "")

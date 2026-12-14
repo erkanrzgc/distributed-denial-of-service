@@ -109,7 +109,7 @@ class TrafficMonitor(BaseDetector):
             elif ICMP in pkt:
                 self._stats["icmp_packets"] += 1
 
-            ip_layer = pkt.get(IP, None)
+            ip_layer = pkt.getlayer(IP) if IP in pkt else None
             self._traffic_log.append(
                 {
                     "time": time.time(),

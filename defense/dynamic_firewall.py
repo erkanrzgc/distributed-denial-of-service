@@ -19,6 +19,10 @@ class DynamicFirewall(BaseDefender):
         self._blocked_ips: set[str] = set()
         self._firewall_type = "iptables"
         self._blocked_count = 0
+        self._threshold_connections = 100
+        self._threshold_rate = 50
+        self._block_duration: float = 0.0
+        self._port = 0
         self._chain = "DDOS_TOOLKIT"
         self._nft_table = "ddos_toolkit"
         self._unblock_tasks: dict[str, asyncio.Task] = {}
@@ -149,6 +153,7 @@ class DynamicFirewall(BaseDefender):
             logger.info("would_block_ip", ip=ip, reason=reason)
             self._blocked_ips.add(ip)
             self._blocked_count += 1
+            self._schedule_expiry(ip)
             return True
 
         try:
@@ -175,8 +180,7 @@ class DynamicFirewall(BaseDefender):
             self._blocked_ips.add(ip)
             self._blocked_count += 1
             logger.info("ip_blocked", ip=ip, reason=reason)
-            if self._block_duration > 0 and self._loop is not None:
-                self._loop.call_soon_threadsafe(self._schedule_unblock, ip)
+            self._schedule_expiry(ip)
             return True
         except Exception as e:
             logger.error("block_failed", ip=ip, error=str(e))
@@ -187,6 +191,7 @@ class DynamicFirewall(BaseDefender):
             return False
         if not self._is_root:
             self._blocked_ips.discard(ip)
+            self._cancel_unblock_task(ip)
             return True
 
         try:
@@ -211,14 +216,21 @@ class DynamicFirewall(BaseDefender):
 
             self._run_command(cmd)
             self._blocked_ips.discard(ip)
-            task = self._unblock_tasks.pop(ip, None)
-            if task:
-                task.cancel()
+            self._cancel_unblock_task(ip)
             logger.info("ip_unblocked", ip=ip)
             return True
         except Exception as e:
             logger.error("unblock_failed", ip=ip, error=str(e))
             return False
+
+    def _schedule_expiry(self, ip: str) -> None:
+        if self._block_duration > 0 and self._loop is not None:
+            self._loop.call_soon_threadsafe(self._schedule_unblock, ip)
+
+    def _cancel_unblock_task(self, ip: str) -> None:
+        task = self._unblock_tasks.pop(ip, None)
+        if task:
+            task.cancel()
 
     def _schedule_unblock(self, ip: str) -> None:
         if ip in self._unblock_tasks:
@@ -228,6 +240,7 @@ class DynamicFirewall(BaseDefender):
     async def _unblock_later(self, ip: str) -> None:
         try:
             await asyncio.sleep(self._block_duration)
+            self._unblock_tasks.pop(ip, None)
             await asyncio.to_thread(self.unblock_ip, ip)
         finally:
             self._unblock_tasks.pop(ip, None)

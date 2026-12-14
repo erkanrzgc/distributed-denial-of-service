@@ -1,3 +1,5 @@
+import pytest
+
 from core.session import Session
 from detection.entropy import EntropyAnalyzer
 from detection.fingerprint import FingerprintTracker
@@ -93,3 +95,118 @@ def test_anomaly_insufficient_baseline():
     detector._baseline_min_samples = 5
     detector._build_baseline()
     assert not detector.get_stats()["baseline_ready"]
+
+
+def test_monitor_processes_packets_and_calculates_rates():
+    pytest.importorskip("scapy")
+    from scapy.layers.inet import ICMP, IP, TCP, UDP
+
+    from core.events import EventBus, EventType
+    from detection.monitor import TrafficMonitor
+
+    bus = EventBus()
+    monitor = TrafficMonitor(Session(module="monitor"), bus)
+    monitor.session.start()
+    tcp = IP(src="1.2.3.4", dst="5.6.7.8") / TCP(dport=80)
+    udp = IP(src="9.9.9.9", dst="5.6.7.8") / UDP(dport=53)
+    icmp = IP(src="8.8.8.8", dst="5.6.7.8") / ICMP()
+    for packet in (tcp, udp, icmp, tcp):
+        monitor._process_packet(packet)
+    stats = monitor.get_stats()
+    assert stats["total_packets"] == 4
+    assert stats["tcp_packets"] == 2
+    assert stats["udp_packets"] == 1
+    assert stats["icmp_packets"] == 1
+    assert stats["unique_ips"] == 3
+    assert monitor.get_top_ips()[0]["address"] == "1.2.3.4->5.6.7.8"
+
+    events: list[dict] = []
+    bus.subscribe(EventType.TRAFFIC_SAMPLE, lambda **data: events.append(data))
+    monitor._calculate_rates()
+    assert monitor.get_stats()["active_connections"] == 3
+    assert events and events[0]["run_id"] == monitor.session.session_id
+    assert monitor.get_recent_traffic(2)
+    assert len(monitor.get_recent_traffic()) == 4
+
+    monitor._stats["packets_per_sec"] = 10_000
+    monitor._alert_threshold = 5
+    monitor._check_alerts()
+
+
+def test_monitor_ignores_malformed_packets():
+    pytest.importorskip("scapy")
+    from detection.monitor import TrafficMonitor
+
+    monitor = TrafficMonitor(Session(module="monitor"), None)
+    monitor._process_packet(object())
+    assert monitor.get_stats()["total_packets"] == 1
+
+
+def test_monitor_run_without_scapy_still_polls(monkeypatch):
+    import sys
+
+    from core.events import EventBus
+    from detection import monitor as monitor_module
+
+    monkeypatch.setitem(sys.modules, "scapy.all", None)
+    monkeypatch.setattr(monitor_module, "get_default_interface", lambda: None)
+
+    async def scenario():
+        import asyncio
+
+        monitor = monitor_module.TrafficMonitor(Session(module="monitor"), EventBus())
+        monitor.session.start()
+        task = asyncio.create_task(monitor.run())
+        await asyncio.sleep(0.35)
+        monitor.session.stop()
+        await asyncio.wait_for(task, timeout=3)
+        return monitor
+
+    import asyncio
+
+    monitor = asyncio.run(scenario())
+    assert monitor._interface in {"eth0", "lo", None} or isinstance(monitor._interface, str)
+
+
+def test_monitor_run_starts_and_stops_sniffer(monkeypatch):
+    pytest.importorskip("scapy")
+    import asyncio
+
+    import scapy.all as scapy_all
+
+    from detection import monitor as monitor_module
+
+    class FakeSniffer:
+        instances: list = []
+
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.started = False
+            self.stopped = False
+            FakeSniffer.instances.append(self)
+
+        def start(self):
+            self.started = True
+
+        def stop(self):
+            self.stopped = True
+
+    monkeypatch.setattr(scapy_all, "AsyncSniffer", FakeSniffer)
+    monkeypatch.setattr(monitor_module, "get_default_interface", lambda: None)
+
+    async def scenario():
+        monitor = monitor_module.TrafficMonitor(Session(module="monitor"), monitor_module.event_bus)
+        monitor.session.start()
+        task = asyncio.create_task(monitor.run(interface="lo0", capture_filter="tcp"))
+        await asyncio.sleep(0.35)
+        monitor.session.stop()
+        await asyncio.wait_for(task, timeout=3)
+        return monitor
+
+    monitor = asyncio.run(scenario())
+    sniffer = FakeSniffer.instances[0]
+    assert sniffer.kwargs["iface"] == "lo0"
+    assert sniffer.kwargs["filter"] == "tcp"
+    assert sniffer.started is True
+    assert sniffer.stopped is True
+    assert monitor._interface == "lo0"

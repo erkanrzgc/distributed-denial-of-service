@@ -112,3 +112,30 @@ async def test_tui_mounts_and_navigates():
         await pilot.press("a")
         await pilot.pause(0.2)
         assert type(app.screen).__name__ == "AttackMenuScreen"
+
+
+def test_pipeline_subscribes_and_analyzes_traffic():
+    from detection.pipeline import DetectionPipeline
+
+    bus = EventBus()
+    pipeline = DetectionPipeline("run-e2e", bus=bus, baseline_samples=2, window_seconds=30)
+    pipeline.start()
+    pipeline.start()
+    assert pipeline._subscribed is True
+    bus.publish_sync(
+        EventType.TRAFFIC_SAMPLE,
+        metrics={
+            "packets_per_sec": 100,
+            "traffic": [
+                {"src": f"10.0.0.{index}", "dst": "10.0.1.1", "proto": "TCP", "size": 60} for index in range(1, 6)
+            ],
+        },
+    )
+    result = pipeline.process(
+        {"packets_per_sec": 50, "traffic": [{"src": "10.0.0.1", "dst": "10.0.1.1", "proto": "TCP", "size": 60}]}
+    )
+    assert result["entropy"]["src_entropy"] > 0
+    assert result["window"]["protocol"] in {"TCP", "UDP", "ICMP", "OTHER"}
+    pipeline.stop()
+    pipeline.stop()
+    assert pipeline._subscribed is False

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from utils import reporter as reporter_module
 from utils.histogram import Histogram
-from utils.ip_utils import is_private_ip, parse_target, random_ip, random_ip_range
+from utils.ip_utils import geo_lookup, is_private_ip, parse_target, random_ip, random_ip_range
 from utils.log_writer import append_log, create_log, write_session_summary
 from utils.reporter import Reporter
 from utils.validators import format_error, validate_target
@@ -79,3 +79,75 @@ def test_logger_setup_modes():
     setup_logger(level=LogLevel.WARNING)
     setup_logger(level=LogLevel.INFO, format_type="json")
     setup_logger(level=LogLevel.DEBUG, log_file=None)
+
+
+def test_random_ip_skips_reserved_ranges(monkeypatch):
+    import random as random_module
+
+    values = [10, 0, 0, 1, 1, 2, 3, 4]
+    monkeypatch.setattr(random_module, "randint", lambda low, high: values.pop(0))
+    assert random_ip() == "1.2.3.4"
+
+
+def test_random_ip_range_falls_back_for_bad_or_empty_ranges(monkeypatch):
+    import random as random_module
+
+    monkeypatch.setattr(random_module, "randint", lambda low, high: 1)
+    assert random_ip_range("not-an-ip") == "1.1.1.1"
+
+
+def test_geo_lookup_success_and_failure(monkeypatch):
+    import urllib.request
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {"country": "US", "regionName": "California", "city": "LA", "isp": "ISP", "org": "Org", "as": "AS1"}
+            ).encode()
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda request, timeout=3: FakeResponse())
+    profile = geo_lookup("8.8.8.8")
+    assert profile is not None
+    assert profile["country"] == "US"
+    assert profile["asn"] == "AS1"
+
+    def broken(*args, **kwargs):
+        raise OSError("offline")
+
+    monkeypatch.setattr(urllib.request, "urlopen", broken)
+    assert geo_lookup("8.8.8.8") is None
+
+
+def test_parse_target_edge_cases():
+    assert parse_target("https://host.test") == ("host.test", 443, True)
+    assert parse_target("http://host.test/x") == ("host.test", 80, True)
+    assert parse_target("host.test:notaport") == ("host.test:notaport", None, False)
+
+
+def test_logger_file_handler(tmp_path):
+    import logging
+
+    import structlog
+
+    from core.logger import LogLevel, get_logger, setup_logger
+
+    root = logging.getLogger()
+    before = list(root.handlers)
+    log_file = tmp_path / "toolkit.log"
+    try:
+        setup_logger(level=LogLevel.INFO, log_file=str(log_file))
+        assert get_logger("named") is not None
+        assert get_logger() is not None
+        assert any(isinstance(h, logging.FileHandler) and h.baseFilename == str(log_file) for h in root.handlers)
+    finally:
+        for handler in list(root.handlers):
+            if handler not in before:
+                root.removeHandler(handler)
+                handler.close()
+        structlog.reset_defaults()

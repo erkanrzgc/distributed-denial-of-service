@@ -34,24 +34,23 @@ def get_interfaces() -> list[NetworkInterface]:
     except ImportError:
         try:
             result = subprocess.run(["ip", "-j", "addr"], capture_output=True, text=True, timeout=5)
-            if result.returncode == 0:
-                import json
+            if result.returncode != 0:
+                raise OSError(f"ip addr exited with {result.returncode}")
+            import json
 
-                data = json.loads(result.stdout)
-                for entry in data:
-                    ifname = entry.get("ifname", "unknown")
-                    ip_addr = ""
-                    mac_addr = ""
-                    for addr in entry.get("addr_info", []):
-                        if addr.get("family") == "inet":
-                            ip_addr = addr.get("local", "")
-                    if ip_addr:
-                        mac_addr = entry.get("address", "")
-                        interfaces.append(
-                            NetworkInterface(
-                                name=ifname, ip=ip_addr, mac=mac_addr, is_up=entry.get("operstate") == "UP"
-                            )
-                        )
+            data = json.loads(result.stdout)
+            for entry in data:
+                ifname = entry.get("ifname", "unknown")
+                ip_addr = ""
+                mac_addr = ""
+                for addr in entry.get("addr_info", []):
+                    if addr.get("family") == "inet":
+                        ip_addr = addr.get("local", "")
+                if ip_addr:
+                    mac_addr = entry.get("address", "")
+                    interfaces.append(
+                        NetworkInterface(name=ifname, ip=ip_addr, mac=mac_addr, is_up=entry.get("operstate") == "UP")
+                    )
         except Exception as e:
             logger.warning("interface_detect_failed", error=str(e))
             try:
