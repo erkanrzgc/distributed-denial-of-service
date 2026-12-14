@@ -80,6 +80,25 @@ def test_raw_sink_builds_each_vector():
             assert struct.unpack("!H", packet[20:22])[0] == 1900
 
 
+def test_spoof_prefers_explicit_source():
+    config = SinkConfig(
+        vector="syn",
+        target_ip="10.1.2.3",
+        port=80,
+        source_ip="203.0.113.7",
+        spoof=True,
+        payload_size=64,
+        pool_size=2,
+        batch=1,
+        seed=1,
+    )
+    packet = RawSink(config)._build_frame()
+    assert socket.inet_ntoa(packet[12:16]) == "203.0.113.7"
+    config.source_ip = None
+    packet = RawSink(config)._build_frame()
+    assert socket.inet_ntoa(packet[12:16]).startswith("10.1.2.")
+
+
 def test_mmsg_wrapper_and_errors():
     assert SendMMsg.available()
     sender = SendMMsg(4)

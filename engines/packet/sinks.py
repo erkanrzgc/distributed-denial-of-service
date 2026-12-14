@@ -147,7 +147,12 @@ class RawSink(BaseSink):
     def _build_frame(self) -> bytes:
         cfg = self.config
         amp = cfg.vector in {"dns", "ntp", "ssdp", "memcached", "chargen"}
-        source = self._spoof_source() if cfg.spoof and not amp else self.source_ip
+        if amp:
+            source = self.source_ip
+        elif cfg.spoof:
+            source = cfg.source_ip or self._spoof_source()
+        else:
+            source = self.source_ip
         src = socket.inet_aton(source)
         dst = socket.inet_aton(cfg.target_ip)
         sport = self.rng.randint(1024, 65535)
