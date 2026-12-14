@@ -2,7 +2,6 @@ import json
 import logging
 from enum import StrEnum
 
-import orjson
 import structlog
 
 

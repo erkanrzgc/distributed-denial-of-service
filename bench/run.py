@@ -143,6 +143,8 @@ async def http_case(rate: int, workers: int, seconds: float, *, http2: bool = Fa
 
 
 def git_commit() -> str:
+    if os.environ.get("BENCH_COMMIT"):
+        return os.environ["BENCH_COMMIT"]
     try:
         return subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True
