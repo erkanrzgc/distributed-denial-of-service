@@ -52,7 +52,7 @@ class FingerprintTracker(BaseDetector):
         self._stats["fingerprints_created"] += 1
 
         fingerprint = {
-            "id": hashlib.md5(str(data).encode()).hexdigest()[:12],
+            "id": hashlib.md5(str(data).encode(), usedforsecurity=False).hexdigest()[:12],
             "created_at": time.time(),
             "data": data,
             "hash": self._hash_features(data),
