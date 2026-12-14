@@ -46,12 +46,19 @@ class TestDataGuard:
         entropy_high = guard._calculate_entropy(b"x\x00\xff\xfe\xab\x12\x99\xcc")
         assert entropy_high > entropy_low
 
-    def test_pii_detection(self):
+    def test_pii_detection_is_detect_only_by_default(self):
         guard = DataGuard(session=Session(), event_bus=None)
         result = guard.scan_body(b"Contact: test@example.com, CC: 4111-1111-1111-1111")
-        assert not result["allowed"]
+        assert result["allowed"]
         pii_types = [f["type"] for f in result["findings"]]
         assert any("PII_EMAIL" in t for t in pii_types) or any("PII_CREDIT_CARD" in t for t in pii_types)
+
+    def test_pii_blocks_in_block_mode(self):
+        guard = DataGuard(session=Session(), event_bus=None)
+        guard._mode = "block"
+        result = guard.scan_body(b"Contact: test@example.com")
+        assert not result["allowed"]
+        assert result["reason"] == "pii_leak"
 
     def test_oversized_body(self):
         guard = DataGuard(session=Session(), event_bus=None)

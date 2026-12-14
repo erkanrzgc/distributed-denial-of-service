@@ -122,7 +122,7 @@ class DetectionLiveScreen(Screen):
         async def run_detection():
             await module.start()
 
-        self._task = asyncio.create_task(run_detection())
+        self._task: asyncio.Task | None = asyncio.create_task(run_detection())
 
     def _update_stats(self) -> None:
         session = getattr(self, "_session", None)

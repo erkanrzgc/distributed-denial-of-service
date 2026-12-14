@@ -51,6 +51,7 @@ class DataGuard(BaseDefender):
         self._entropy_threshold = 5.5
         self._scan_pii = True
         self._scan_headers = True
+        self._mode = "detect"
         self._stats = {
             "bodies_scanned": 0,
             "pii_detected": 0,
@@ -67,13 +68,15 @@ class DataGuard(BaseDefender):
         entropy_threshold: float = 5.5,
         scan_pii: bool = True,
         scan_headers: bool = True,
+        mode: str = "detect",
         **kwargs: Any,
     ) -> None:
         self._max_body_size = max_body_size
         self._entropy_threshold = entropy_threshold
         self._scan_pii = scan_pii
         self._scan_headers = scan_headers
-        logger.info("data_guard_started", max_body=max_body_size, entropy=entropy_threshold)
+        self._mode = mode if mode in {"detect", "block"} else "detect"
+        logger.info("data_guard_started", max_body=max_body_size, entropy=entropy_threshold, mode=self._mode)
 
         await self.session.wait_for_stop()
 
@@ -110,9 +113,11 @@ class DataGuard(BaseDefender):
                 if pii_findings:
                     self._stats["pii_detected"] += len(pii_findings)
                     result["findings"].extend(pii_findings)
-                    self._stats["blocked"] += 1
-                    result["allowed"] = False
-                    result["reason"] = "pii_leak"
+                    result["reason"] = "pii_detected"
+                    if self._mode == "block":
+                        self._stats["blocked"] += 1
+                        result["allowed"] = False
+                        result["reason"] = "pii_leak"
                     logger.warning(
                         "pii_detected_in_body", count=len(pii_findings), types=[f["type"] for f in pii_findings]
                     )
@@ -146,7 +151,6 @@ class DataGuard(BaseDefender):
             if pii_findings:
                 self._stats["pii_detected"] += len(pii_findings)
                 result["findings"].extend(pii_findings)
-                result["allowed"] = False
                 result["reason"] = "pii_in_headers"
 
         return result
@@ -190,12 +194,14 @@ class DataGuard(BaseDefender):
 
     def decide(self, context: RequestContext) -> Decision:
         body_result = self.scan_body(context.body, context.headers.get("Content-Type"))
+        header_result = self.scan_headers(context.headers)
+        details = {**body_result, "header_findings": header_result["findings"], "mode": self._mode}
         if not body_result["allowed"]:
             return Decision(
                 DecisionAction.BLOCK,
                 self.name,
                 body_result["reason"],
                 status=413 if body_result["reason"] == "oversized" else 400,
-                details=body_result,
+                details=details,
             )
-        return Decision(DecisionAction.ALLOW, self.name, details=body_result)
+        return Decision(DecisionAction.ALLOW, self.name, details=details)

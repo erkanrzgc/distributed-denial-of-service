@@ -57,6 +57,7 @@ class DetectionPipeline:
         self.session = Session(session_id=run_id, module="detection_pipeline", mode="detection")
         self.anomaly = AnomalyDetector(self.session, self.bus)
         self.anomaly._baseline_min_samples = baseline_samples
+        self.anomaly._baseline_duration = 0
         self.entropy = EntropyAnalyzer(self.session, self.bus)
         self.fingerprint = FingerprintTracker(self.session, self.bus)
         self.window = MetricWindow(window_seconds)

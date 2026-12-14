@@ -19,8 +19,11 @@ class ReportStore:
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path)
+        connection = sqlite3.connect(self.path, timeout=5.0)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA synchronous=NORMAL")
+        connection.execute("PRAGMA busy_timeout=5000")
         return connection
 
     def _initialize(self) -> None:
@@ -38,6 +41,8 @@ class ReportStore:
                     data_json TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_runs_created ON runs(created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_runs_target ON runs(target_id, created_at DESC);
+                CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS approvals (
                     token_hash TEXT PRIMARY KEY,
                     target_id TEXT NOT NULL,
@@ -47,6 +52,18 @@ class ReportStore:
                 );
                 """
             )
+            db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version','1')")
+        self.prune()
+
+    def prune(self, retention_days: int | None = None) -> int:
+        days = retention_days or int(os.environ.get("DDOS_RETENTION_DAYS", "30"))
+        if days <= 0:
+            return 0
+        cutoff = time.time() - days * 86400
+        with self._connect() as db:
+            removed = db.execute("DELETE FROM runs WHERE created_at < ?", (cutoff,)).rowcount
+            db.execute("DELETE FROM approvals WHERE expires_at < ? OR used_at IS NOT NULL", (time.time(),))
+        return int(removed)
 
     def save_run(self, data: dict[str, Any]) -> None:
         now = time.time()

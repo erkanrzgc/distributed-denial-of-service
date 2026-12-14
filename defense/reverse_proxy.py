@@ -41,6 +41,7 @@ class ReverseProxy(BaseDefender):
         self._app: web.Application | None = None
         self._runner: web.AppRunner | None = None
         self._backend_session: aiohttp.ClientSession | None = None
+        self._observer_session: aiohttp.ClientSession | None = None
         self._stats = {
             "requests": 0,
             "blocked": 0,
@@ -69,6 +70,9 @@ class ReverseProxy(BaseDefender):
         burst_threshold: int = 5000,
         challenge_enabled: bool = False,
         observer_url: str | None = None,
+        backend_timeout: float = 30.0,
+        throttle_delay: float = 0.05,
+        challenge_mode: str = "header",
         **kwargs: Any,
     ) -> None:
         host, port_text = listen.rsplit(":", 1) if ":" in listen else (listen, "8080")
@@ -76,6 +80,8 @@ class ReverseProxy(BaseDefender):
         self._backend_url = backend.rstrip("/")
         self._max_body_size = max_body_size
         self._challenge_enabled = challenge_enabled
+        self._challenge_mode = challenge_mode
+        self._throttle_delay = max(0.0, throttle_delay)
         self._observer_url = observer_url.rstrip("/") if observer_url else None
         self._data_guard._max_body_size = max_body_size
         self._rate_limiter.configure(rate_limit, rate_window, block_duration)
@@ -87,11 +93,14 @@ class ReverseProxy(BaseDefender):
         self._chain = DecisionChain(components)
 
         self._backend_session = aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=30),
+            timeout=aiohttp.ClientTimeout(total=backend_timeout),
             connector=aiohttp.TCPConnector(limit=200),
         )
         self._app = web.Application(client_max_size=max_body_size)
         self._app.router.add_route("*", "/{path:.*}", self._handle_request)
+        self._observer_session = (
+            aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=1)) if self._observer_url else None
+        )
         self._runner = web.AppRunner(self._app)
         await self._runner.setup()
         await web.TCPSite(self._runner, host, port).start()
@@ -113,10 +122,12 @@ class ReverseProxy(BaseDefender):
         finally:
             if self._backend_session:
                 await self._backend_session.close()
+            if self._observer_session:
+                await self._observer_session.close()
             if self._runner:
                 await self._runner.cleanup()
 
-    async def _handle_request(self, request: web.Request) -> web.Response:
+    async def _handle_request(self, request: web.Request) -> web.StreamResponse:
         self._stats["requests"] += 1
         client_ip = request.remote or "unknown"
         try:
@@ -133,10 +144,16 @@ class ReverseProxy(BaseDefender):
             headers=dict(request.headers),
             body=body,
             metadata={
-                "challenge_required": self._challenge_enabled and request.headers.get("X-DDoS-Challenge") == "required"
+                "challenge_required": self._challenge_enabled
+                and (
+                    request.headers.get("X-DDoS-Challenge") == "required"
+                    or (self._challenge_mode == "auto" and not self._challenge.is_verified(client_ip))
+                )
             },
         )
         decision = self._chain.evaluate(context)
+        if decision.action == DecisionAction.THROTTLE and self._throttle_delay:
+            await asyncio.sleep(self._throttle_delay)
         if decision.action != DecisionAction.ALLOW:
             if decision.action == DecisionAction.BLOCK:
                 self._stats["blocked"] += 1
@@ -179,13 +196,18 @@ class ReverseProxy(BaseDefender):
                 data=body,
                 allow_redirects=False,
             ) as response:
-                response_body = await response.read()
                 response_headers = {
                     key: value for key, value in response.headers.items() if key.lower() not in HOP_BY_HOP
                 }
                 self._stats["passed"] += 1
                 self._notify_observer(request, "waf", "allow")
-                return web.Response(status=response.status, headers=response_headers, body=response_body)
+                stream = web.StreamResponse(status=response.status, headers=response_headers)
+                await stream.prepare(request)
+                if request.method != "HEAD":
+                    async for chunk in response.content.iter_chunked(64 * 1024):
+                        await stream.write(chunk)
+                await stream.write_eof()
+                return stream
         except TimeoutError:
             self._stats["errors"] += 1
             return web.Response(status=504, text="Gateway Timeout")

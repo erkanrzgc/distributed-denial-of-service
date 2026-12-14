@@ -16,8 +16,13 @@ class TestCrypto:
             solution = f"{challenge.challenge}:{hash(challenge.challenge) % 100000}"
 
     def test_pow_verify(self):
-        challenge = ProofOfWorkChallenge.create(difficulty=1)
-        assert not challenge.verify("invalid")
+        from utils.crypto import solve_pow
+
+        challenge = ProofOfWorkChallenge.create(difficulty=2)
+        solution = solve_pow(challenge)
+        assert solution is not None and challenge.verify(solution)
+        invalid = next(str(i) for i in range(100) if not challenge.verify(str(i)))
+        assert not challenge.verify(invalid)
 
     def test_hmac(self):
         key = b"secret"

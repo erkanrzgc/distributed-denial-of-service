@@ -1,7 +1,7 @@
 import asyncio
 import time
 from collections import deque
-from statistics import mean, stdev
+from statistics import mean, median
 from typing import Any
 
 import structlog
@@ -28,6 +28,7 @@ class AnomalyDetector(BaseDetector):
         self._anomaly_threshold = 2.5
         self._sensitivity = 1.5
         self._baseline_min_samples = 10
+        self._started_at = 0.0
 
     async def run(
         self,
@@ -38,7 +39,8 @@ class AnomalyDetector(BaseDetector):
     ) -> None:
         self._baseline_duration = baseline_duration
         self._anomaly_threshold = anomaly_threshold
-        self._sensitivity = sensitivity
+        self._sensitivity = max(0.1, sensitivity)
+        self._started_at = time.monotonic()
         logger.info("anomaly_detector_started", baseline_duration=baseline_duration)
         bus = self.event_bus or event_bus
         bus.subscribe(EventType.TRAFFIC_SAMPLE, self._on_traffic_sample)
@@ -64,7 +66,10 @@ class AnomalyDetector(BaseDetector):
         }
         if not self._baseline_collected:
             self._baseline_samples.append(sample)
-            if len(self._baseline_samples) >= self._baseline_min_samples:
+            waited = time.monotonic() - self._started_at if self._started_at else 0.0
+            if len(self._baseline_samples) >= self._baseline_min_samples and (
+                self._baseline_duration <= 0 or waited >= self._baseline_duration
+            ):
                 self._build_baseline()
         else:
             self._recent_metrics.append(sample)
@@ -86,8 +91,12 @@ class AnomalyDetector(BaseDetector):
 
         for metric in ("packets_per_sec", "bytes_per_sec", "connections", "unique_ips"):
             values = [s[metric] for s in self._baseline_samples]
+            center = median(values) if values else 0
+            deviations = [abs(value - center) for value in values]
+            mad = median(deviations) if deviations else 0
+            self._baseline[f"{metric}_median"] = center
+            self._baseline[f"{metric}_mad"] = mad or 1.0
             self._baseline[f"{metric}_mean"] = mean(values) if values else 0
-            self._baseline[f"{metric}_std"] = stdev(values) if len(values) > 1 else 1
 
         self._baseline_collected = True
         logger.info("baseline_established", baseline=self._baseline)
@@ -100,29 +109,24 @@ class AnomalyDetector(BaseDetector):
     def _detect_anomalies(self, metrics: dict[str, Any]) -> None:
         anomalies = []
 
+        threshold = max(1.0, self._anomaly_threshold / self._sensitivity)
         for metric in ("packets_per_sec", "bytes_per_sec", "connections", "unique_ips"):
-            mean_key = f"{metric}_mean"
-            std_key = f"{metric}_std"
-            if mean_key not in self._baseline:
+            center_key = f"{metric}_median"
+            mad_key = f"{metric}_mad"
+            if center_key not in self._baseline:
                 continue
 
-            mean = self._baseline[mean_key]
-            std = self._baseline[std_key]
+            center = self._baseline[center_key]
+            mad = max(1.0, self._baseline[mad_key])
             current = metrics.get(metric, 0)
+            z_score = 0.6745 * (current - center) / mad
 
-            if std > 0:
-                z_score = (current - mean) / std
-            elif current > mean * 3:
-                z_score = self._anomaly_threshold + 1
-            else:
-                z_score = 0
-
-            if abs(z_score) > self._anomaly_threshold:
+            if z_score > threshold:
                 anomalies.append(
                     {
                         "metric": metric,
                         "value": current,
-                        "baseline_mean": round(mean, 1),
+                        "baseline_mean": round(center, 1),
                         "z_score": round(z_score, 2),
                         "severity": "high" if abs(z_score) > 4 else "medium",
                     }

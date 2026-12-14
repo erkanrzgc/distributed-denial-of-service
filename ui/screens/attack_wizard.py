@@ -93,6 +93,31 @@ class AttackWizardScreen(Screen):
                 yield Input(placeholder="0 = unlimited", value="0", id="duration", classes="form-input")
 
             with Horizontal(classes="form-row"):
+                yield Label("path", classes="form-label")
+                yield Input(placeholder="/", value="/", id="path", classes="form-input")
+
+            with Horizontal(classes="form-row"):
+                yield Label("workers", classes="form-label")
+                yield Input(placeholder="4", value="4", id="workers", classes="form-input")
+
+            with Horizontal(classes="form-row"):
+                yield Label("http2", classes="form-label")
+                yield Switch(value=False, id="http2", classes="form-input")
+
+            with Horizontal(classes="form-row"):
+                yield Label("reflector", classes="form-label")
+                yield Input(placeholder="reflector IP (amplification)", id="reflector", classes="form-input")
+
+            with Horizontal(classes="form-row"):
+                yield Label("service", classes="form-label")
+                yield Select(
+                    [("dns", "dns"), ("ntp", "ntp"), ("ssdp", "ssdp"), ("memcached", "memcached")],
+                    value="dns",
+                    id="service",
+                    classes="form-input",
+                )
+
+            with Horizontal(classes="form-row"):
                 yield Label("method", classes="form-label")
                 yield Select(
                     [("GET", "GET"), ("POST", "POST"), ("HEAD", "HEAD")], value="GET", id="method", classes="form-input"
@@ -245,9 +270,14 @@ class AttackWizardScreen(Screen):
                 "port": int(self.query_one("#port", Input).value or "443"),
                 "rate": int(self.query_one("#rate", Input).value or "1000"),
                 "concurrent": int(self.query_one("#concurrent", Input).value or "100"),
-                "duration": int(self.query_one("#duration", Input).value or "0"),
+                "duration": float(self.query_one("#duration", Input).value or "0"),
                 "method": self.query_one("#method", Select).value,
                 "spoof": self.query_one("#spoof", Switch).value,
+                "path": self.query_one("#path", Input).value or "/",
+                "workers": int(self.query_one("#workers", Input).value or "4"),
+                "http2": self.query_one("#http2", Switch).value,
+                "reflector": self.query_one("#reflector", Input).value.strip(),
+                "service": self.query_one("#service", Select).value,
             }
         except ValueError:
             self.query_one("#scan-panel", Static).update(

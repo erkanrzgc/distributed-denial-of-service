@@ -43,7 +43,7 @@ def solve_pow(challenge: ProofOfWorkChallenge) -> str | None:
     prefix = challenge.challenge.encode()
     while nonce < max_iterations:
         candidate = str(secrets.randbits(32))
-        if hashlib.sha256(prefix + candidate.encode()).hexdigest().startswith(target):
+        if hashlib.sha256(prefix + b":" + candidate.encode()).hexdigest().startswith(target):
             return candidate
         nonce += 1
     return None

@@ -21,7 +21,9 @@ class DynamicFirewall(BaseDefender):
         self._blocked_count = 0
         self._chain = "DDOS_TOOLKIT"
         self._nft_table = "ddos_toolkit"
-        self._unblock_handles: dict[str, asyncio.TimerHandle] = {}
+        self._unblock_tasks: dict[str, asyncio.Task] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._ss_available = True
         self._installed = False
         self._is_root = os.geteuid() == 0
         self._check_firewall()
@@ -58,6 +60,7 @@ class DynamicFirewall(BaseDefender):
         self._threshold_rate = threshold_rate
         self._block_duration = block_duration
         self._port = port
+        self._loop = asyncio.get_running_loop()
         logger.info("dynamic_firewall_started", threshold=threshold_connections)
 
         try:
@@ -124,9 +127,9 @@ class DynamicFirewall(BaseDefender):
             self._installed = False
 
     def _cleanup_toolkit_rules(self) -> None:
-        for handle in self._unblock_handles.values():
-            handle.cancel()
-        self._unblock_handles.clear()
+        for task in self._unblock_tasks.values():
+            task.cancel()
+        self._unblock_tasks.clear()
         if not self._is_root or not self._installed:
             return
         try:
@@ -172,10 +175,8 @@ class DynamicFirewall(BaseDefender):
             self._blocked_ips.add(ip)
             self._blocked_count += 1
             logger.info("ip_blocked", ip=ip, reason=reason)
-            if self._block_duration > 0:
-                self._unblock_handles[ip] = asyncio.get_event_loop().call_later(
-                    self._block_duration, self.unblock_ip, ip
-                )
+            if self._block_duration > 0 and self._loop is not None:
+                self._loop.call_soon_threadsafe(self._schedule_unblock, ip)
             return True
         except Exception as e:
             logger.error("block_failed", ip=ip, error=str(e))
@@ -210,27 +211,67 @@ class DynamicFirewall(BaseDefender):
 
             self._run_command(cmd)
             self._blocked_ips.discard(ip)
-            handle = self._unblock_handles.pop(ip, None)
-            if handle:
-                handle.cancel()
+            task = self._unblock_tasks.pop(ip, None)
+            if task:
+                task.cancel()
             logger.info("ip_unblocked", ip=ip)
             return True
         except Exception as e:
             logger.error("unblock_failed", ip=ip, error=str(e))
             return False
 
-    async def _monitor_connections(self) -> None:
+    def _schedule_unblock(self, ip: str) -> None:
+        if ip in self._unblock_tasks:
+            return
+        self._unblock_tasks[ip] = asyncio.create_task(self._unblock_later(ip))
+
+    async def _unblock_later(self, ip: str) -> None:
+        try:
+            await asyncio.sleep(self._block_duration)
+            await asyncio.to_thread(self.unblock_ip, ip)
+        finally:
+            self._unblock_tasks.pop(ip, None)
+
+    def _connection_counts(self) -> dict[str, int]:
+        if not self._ss_available:
+            return {}
         try:
             result = subprocess.run(["ss", "-tan", "state", "established"], capture_output=True, text=True, timeout=3)
-            lines = result.stdout.strip().split("\n")[1:]
-            if len(lines) > self._threshold_connections * 1.5:
-                logger.warning("high_connection_count", count=len(lines))
-        except Exception:
-            pass
+        except (OSError, subprocess.SubprocessError):
+            self._ss_available = False
+            logger.warning("ss_unavailable", message="ss not found; dynamic firewall only tracks blocks")
+            return {}
+        counts: dict[str, int] = {}
+        for line in result.stdout.splitlines()[1:]:
+            columns = line.split()
+            if len(columns) < 5:
+                continue
+            peer = columns[4]
+            address = peer.rsplit(":", 1)[0].strip("[]")
+            if address and address not in {"0.0.0.0", "*"}:
+                counts[address] = counts.get(address, 0) + 1
+        return counts
+
+    async def _monitor_connections(self) -> None:
+        counts = await asyncio.to_thread(self._connection_counts)
+        if not counts:
+            return
+        total = sum(counts.values())
+        if total > self._threshold_connections:
+            logger.warning("high_connection_count", count=total)
+        hot = sorted(
+            ((ip, count) for ip, count in counts.items() if count >= self._threshold_connections),
+            key=lambda item: item[1],
+            reverse=True,
+        )
+        for ip, count in hot[:100]:
+            if ip not in self._blocked_ips:
+                logger.warning("connection_threshold_hit", ip=ip, count=count)
+                await asyncio.to_thread(self.block_ip, ip, f"connections={count}")
 
     async def _unblock_all(self) -> None:
         for ip in list(self._blocked_ips):
-            self.unblock_ip(ip)
+            await asyncio.to_thread(self.unblock_ip, ip)
         self._blocked_ips.clear()
 
     def get_stats(self) -> dict[str, Any]:

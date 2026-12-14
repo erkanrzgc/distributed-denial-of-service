@@ -196,172 +196,195 @@ class ScenarioRunner:
         self.store.save_run(result)
 
         observer: ObserverClient | None = None
-        observer_ready = False
-        if target.observer:
-            try:
-                observer = self.observer_factory(target.observer)
-                health = await observer.health()
-                observer_ready = bool(health.get("ok", True))
-                result["observer"]["health"] = health
-            except (ObserverError, OSError, ValueError) as exc:
-                result["observer"]["error"] = str(exc)
+        try:
+            observer_ready = False
+            if target.observer:
+                try:
+                    observer = self.observer_factory(target.observer)
+                    health = await observer.health()
+                    observer_ready = bool(health.get("ok", True))
+                    result["observer"]["health"] = health
+                except (ObserverError, OSError, ValueError) as exc:
+                    result["observer"]["error"] = str(exc)
 
-        assessment = self.gate.assess(
-            vector,
-            target,
-            profile,
-            params,
-            observer_ready=observer_ready,
-            approval=approval,
-            approval_checked=approval_checked,
-        )
-        result["safety"] = assessment.to_dict()
-        if not assessment.allowed:
-            result["status"] = "denied"
-            result["abort_reason"] = "; ".join(assessment.errors)
-            self.store.save_run(result)
-            return result
-
-        canary = await self._health_check(target, profile)
-        result["safety"]["checks"]["health_canary"] = canary["ok"]
-        result["health"] = {"canary": canary, "failures": 0}
-        if not canary["ok"]:
-            result["status"] = "denied"
-            result["abort_reason"] = f"health canary failed: {canary.get('error', 'unhealthy')}"
-            self.store.save_run(result)
-            return result
-
-        if observer:
-            try:
-                await observer.start_run(
-                    run_id,
-                    {"target_id": target.id, "profile": profile, "scenario": vector, "started_at": time.time()},
-                )
-            except ObserverError as exc:
+            assessment = self.gate.assess(
+                vector,
+                target,
+                profile,
+                params,
+                observer_ready=observer_ready,
+                approval=approval,
+                approval_checked=approval_checked,
+            )
+            result["safety"] = assessment.to_dict()
+            if not assessment.allowed:
                 result["status"] = "denied"
-                result["abort_reason"] = str(exc)
+                result["abort_reason"] = "; ".join(assessment.errors)
                 self.store.save_run(result)
                 return result
 
-        if vector in PASSIVE_SCENARIOS:
-            return await self._run_passive(result, target, observer, duration)
+            canary = await self._health_check(target, profile)
+            result["safety"]["checks"]["health_canary"] = canary["ok"]
+            result["health"] = {"canary": canary, "failures": 0}
+            if not canary["ok"]:
+                result["status"] = "denied"
+                result["abort_reason"] = f"health canary failed: {canary.get('error', 'unhealthy')}"
+                self.store.save_run(result)
+                return result
 
-        module_name = SCENARIO_MODULES.get(vector)
-        module_class = registry.get_module(module_name or "", "attack")
-        if not module_class:
-            result["status"] = "failed"
-            result["abort_reason"] = f"unknown scenario: {scenario}"
-            self.store.save_run(result)
-            return result
+            if observer:
+                try:
+                    await observer.start_run(
+                        run_id,
+                        {"target_id": target.id, "profile": profile, "scenario": vector, "started_at": time.time()},
+                    )
+                except ObserverError as exc:
+                    result["status"] = "denied"
+                    result["abort_reason"] = str(exc)
+                    self.store.save_run(result)
+                    return result
 
-        endpoint = target.endpoint_for(profile)
-        session = Session(
-            session_id=run_id, module=module_name or vector, target=endpoint, mode="scenario", config=params
-        )
-        module = module_class(session=session, event_bus=event_bus)
-        module_params = {key: value for key, value in params.items() if key != "duration"}
-        module_params["target"] = endpoint
-        module_params.setdefault("verify_tls", True)
-        module_params.setdefault("run_id", run_id)
-        if vector in HTTP_SCENARIOS:
-            headers = dict(module_params.get("headers") or {})
-            headers.setdefault("X-DDoS-Run-ID", run_id)
-            headers.setdefault("X-DDoS-Expected", "clean")
-            module_params["headers"] = headers
-        if vector == "amplification":
-            endpoint_host = urlparse(endpoint if "://" in endpoint else f"//{endpoint}").hostname
-            module_params["spoof_src"] = endpoint_host or endpoint
-            reflector = str(module_params.get("reflector_ip") or (target.reflectors[0] if target.reflectors else ""))
-            if reflector:
-                module_params.setdefault("reflector_ip", reflector)
-                service = module_params.get("service") or target.labels.get("reflector_service", "dns")
-                module_params.setdefault("service", service)
-                labeled_port = target.labels.get(f"reflector_port_{service}")
-                if labeled_port:
-                    module_params.setdefault("reflector_port", int(labeled_port))
-        result["status"] = "running"
-        self.store.save_run(result)
-        started = time.monotonic()
-        task = asyncio.create_task(module.start(**module_params))
-        abort_reason: str | None = None
-        health_failures = 0
-        next_health = started + target.health.interval
-        observer_metrics: dict[str, Any] = {}
+            if vector in PASSIVE_SCENARIOS:
+                return await self._run_passive(result, target, observer, duration)
 
-        try:
-            while not task.done():
-                await asyncio.sleep(min(0.1, target.health.interval))
-                elapsed = time.monotonic() - started
-                if elapsed >= duration:
-                    session.stop()
-                    break
+            module_name = SCENARIO_MODULES.get(vector)
+            module_class = registry.get_module(module_name or "", "attack")
+            if not module_class:
+                result["status"] = "failed"
+                result["abort_reason"] = f"unknown scenario: {scenario}"
+                self.store.save_run(result)
+                return result
 
-                attempts = max(
-                    getattr(session.stats, "requests_attempted", 0),
-                    session.stats.packets_sent,
+            endpoint = target.endpoint_for(profile)
+            session = Session(
+                session_id=run_id, module=module_name or vector, target=endpoint, mode="scenario", config=params
+            )
+            module = module_class(session=session, event_bus=event_bus)
+            module_params = {key: value for key, value in params.items() if key != "duration"}
+            module_params["target"] = endpoint
+            module_params.setdefault("verify_tls", True)
+            module_params.setdefault("run_id", run_id)
+            if vector in HTTP_SCENARIOS:
+                headers = dict(module_params.get("headers") or {})
+                headers.setdefault("X-DDoS-Run-ID", run_id)
+                headers.setdefault("X-DDoS-Expected", "clean")
+                module_params["headers"] = headers
+            if vector == "amplification":
+                endpoint_host = urlparse(endpoint if "://" in endpoint else f"//{endpoint}").hostname
+                module_params["spoof_src"] = endpoint_host or endpoint
+                reflector = str(
+                    module_params.get("reflector_ip") or (target.reflectors[0] if target.reflectors else "")
                 )
-                if attempts >= 10:
-                    error_rate = (session.stats.errors / attempts) * 100
-                    if error_rate > target.limits.error_budget_percent:
+                if reflector:
+                    module_params.setdefault("reflector_ip", reflector)
+                    service = module_params.get("service") or target.labels.get("reflector_service", "dns")
+                    module_params.setdefault("service", service)
+                    labeled_port = target.labels.get(f"reflector_port_{service}")
+                    if labeled_port:
+                        module_params.setdefault("reflector_port", int(labeled_port))
+            result["status"] = "running"
+            self.store.save_run(result)
+            started = time.monotonic()
+            task = asyncio.create_task(module.start(**module_params))
+            abort_reason: str | None = None
+            health_failures = 0
+            next_health = started + target.health.interval
+            observer_metrics: dict[str, Any] = {}
+
+            try:
+                while not task.done():
+                    await asyncio.sleep(min(0.1, target.health.interval))
+                    elapsed = time.monotonic() - started
+                    if elapsed >= duration:
+                        session.stop()
+                        break
+
+                    attempts = max(
+                        getattr(session.stats, "requests_attempted", 0),
+                        session.stats.packets_sent,
+                    )
+                    if attempts >= 10:
+                        error_rate = (session.stats.errors / attempts) * 100
+                        if error_rate > target.limits.error_budget_percent:
+                            abort_reason = (
+                                f"error budget exceeded: {error_rate:.2f}% > {target.limits.error_budget_percent:.2f}%"
+                            )
+                            session.stop()
+                            break
+                    histogram = getattr(session, "_latency_hist", None)
+                    if histogram and histogram.count >= 10 and histogram.pct(95) > target.limits.max_p95_ms:
                         abort_reason = (
-                            f"error budget exceeded: {error_rate:.2f}% > {target.limits.error_budget_percent:.2f}%"
+                            f"p95 limit exceeded: {histogram.pct(95):.1f}ms > {target.limits.max_p95_ms:.1f}ms"
                         )
                         session.stop()
                         break
-                histogram = getattr(session, "_latency_hist", None)
-                if histogram and histogram.count >= 10 and histogram.pct(95) > target.limits.max_p95_ms:
-                    abort_reason = f"p95 limit exceeded: {histogram.pct(95):.1f}ms > {target.limits.max_p95_ms:.1f}ms"
-                    session.stop()
-                    break
 
-                if target.health.enabled and time.monotonic() >= next_health:
-                    check = await self._health_check(target, profile)
-                    health_failures = 0 if check["ok"] else health_failures + 1
-                    result["health"]["failures"] = health_failures
-                    next_health = time.monotonic() + target.health.interval
-                    if health_failures >= 3:
-                        abort_reason = "three consecutive health checks failed"
-                        session.stop()
-                        break
-
-                if observer and int(elapsed * 2) != int((elapsed - 0.1) * 2):
-                    try:
-                        observer_metrics = await observer.metrics(run_id)
-                    except ObserverError as exc:
-                        if target.observer and target.observer.required:
-                            abort_reason = str(exc)
+                    if target.health.enabled and time.monotonic() >= next_health:
+                        check = await self._health_check(target, profile)
+                        health_failures = 0 if check["ok"] else health_failures + 1
+                        result["health"]["failures"] = health_failures
+                        next_health = time.monotonic() + target.health.interval
+                        if health_failures >= 3:
+                            abort_reason = "three consecutive health checks failed"
                             session.stop()
                             break
 
-            await task
-        finally:
-            if not task.done():
-                session.stop()
-                try:
-                    await asyncio.wait_for(task, timeout=2)
-                except TimeoutError:
-                    task.cancel()
-                    await asyncio.gather(task, return_exceptions=True)
-            if observer:
-                try:
-                    observer_metrics = await observer.stop_run(run_id)
-                except ObserverError as exc:
-                    result["observer"]["stop_error"] = str(exc)
+                    if observer and int(elapsed * 2) != int((elapsed - 0.1) * 2):
+                        try:
+                            observer_metrics = await observer.metrics(run_id)
+                        except ObserverError as exc:
+                            if target.observer and target.observer.required:
+                                abort_reason = str(exc)
+                                session.stop()
+                                break
 
-        result["observer"]["metrics"] = observer_metrics
-        result["metrics"] = self._metrics(session, time.monotonic() - started, observer_metrics)
-        result["abort_reason"] = abort_reason or session.error_message
-        result["assertions"] = self._assertions(vector, target, result["metrics"], observer_metrics)
-        passed = (
-            not result["abort_reason"]
-            and session.status == SessionStatus.COMPLETED
-            and all(item["passed"] for item in result["assertions"])
-        )
-        result["pass"] = passed
-        result["status"] = "passed" if passed else ("aborted" if abort_reason else "failed")
-        result["completed_at"] = time.time()
-        self.store.save_run(result)
-        return result
+                await task
+            finally:
+                if not task.done():
+                    session.stop()
+                    try:
+                        await asyncio.wait_for(task, timeout=2)
+                    except TimeoutError:
+                        task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+                if observer:
+                    try:
+                        observer_metrics = await observer.stop_run(run_id)
+                    except ObserverError as exc:
+                        result["observer"]["stop_error"] = str(exc)
+
+            result["observer"]["metrics"] = observer_metrics
+            result["metrics"] = self._metrics(session, time.monotonic() - started, observer_metrics)
+            result["abort_reason"] = abort_reason or session.error_message
+            result["assertions"] = self._assertions(vector, target, result["metrics"], observer_metrics)
+            passed = (
+                not result["abort_reason"]
+                and session.status == SessionStatus.COMPLETED
+                and all(item["passed"] for item in result["assertions"])
+            )
+            result["pass"] = passed
+            result["status"] = "passed" if passed else ("aborted" if abort_reason else "failed")
+            result["completed_at"] = time.time()
+            self.store.save_run(result)
+            return result
+
+        except asyncio.CancelledError:
+            result["status"] = "aborted"
+            result["abort_reason"] = "cancelled"
+            result["completed_at"] = time.time()
+            self.store.save_run(result)
+            raise
+        except Exception as exc:
+            result["status"] = "failed"
+            result["abort_reason"] = f"{type(exc).__name__}: {exc}"
+            result["completed_at"] = time.time()
+            self.store.save_run(result)
+            if observer is not None:
+                try:
+                    await observer.stop_run(run_id)
+                except (ObserverError, OSError, ValueError):
+                    pass
+            return result
 
     async def run_suite(
         self,
@@ -442,17 +465,26 @@ class ScenarioRunner:
     ) -> dict[str, Any]:
         started = time.monotonic()
         metrics: dict[str, Any] = {}
+        error: str | None = None
         while time.monotonic() - started < duration:
             await asyncio.sleep(min(0.5, duration))
             if observer:
-                metrics = await observer.metrics(result["run_id"])
+                try:
+                    metrics = await observer.metrics(result["run_id"])
+                except (ObserverError, OSError, ValueError) as exc:
+                    error = str(exc)
+                    break
         if observer:
-            metrics = await observer.stop_run(result["run_id"])
+            try:
+                metrics = await observer.stop_run(result["run_id"])
+            except (ObserverError, OSError, ValueError) as exc:
+                error = error or str(exc)
         result["observer"]["metrics"] = metrics
         result["metrics"] = {"duration": time.monotonic() - started}
         result["assertions"] = [{"name": "observer_connected", "passed": observer is not None}]
-        result["pass"] = all(item["passed"] for item in result["assertions"])
+        result["pass"] = all(item["passed"] for item in result["assertions"]) and error is None
         result["status"] = "passed" if result["pass"] else "failed"
+        result["abort_reason"] = error
         result["completed_at"] = time.time()
         self.store.save_run(result)
         return result

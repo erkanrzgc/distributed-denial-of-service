@@ -1,4 +1,5 @@
 import asyncio
+import time
 from collections import deque
 from typing import Any
 
@@ -12,66 +13,80 @@ logger = structlog.get_logger(__name__)
 
 class TrafficShaper(BaseDefender):
     name = "traffic_shaper"
-    description = "Traffic analysis and shaping with burst detection"
+    description = "One-second burst detection and per-IP traffic profiling"
 
     def __init__(self, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
-        self._traffic_history: deque[tuple[float, int]] = deque(maxlen=300)
-        self._per_ip_stats: dict[str, dict] = {}
+        self._timestamps: deque[float] = deque(maxlen=200_000)
+        self._per_ip_stats: dict[str, dict[str, float]] = {}
+        self._max_ips = 50_000
+        self._ip_ttl = 300.0
         self._stats: dict[str, float] = {"total_bytes": 0, "peak_rps": 0, "peak_bps": 0}
-        self._window_size = 60
+        self._window_size = 10
         self._burst_threshold = 5000
+        self._last_prune = time.monotonic()
 
     async def run(
         self,
-        window_size: int = 60,
+        window_size: int = 10,
         burst_threshold: int = 5000,
         **kwargs: Any,
     ) -> None:
-        self._window_size = window_size
-        self._burst_threshold = burst_threshold
-        logger.info("traffic_shaper_started", window=window_size)
+        self._window_size = max(1, window_size)
+        self._burst_threshold = max(1, burst_threshold)
+        logger.info("traffic_shaper_started", threshold=burst_threshold)
 
         while not self.session.is_stopped:
             await self.session._pause_event.wait()
             self.session.update_stats(
                 blocked_count=len(self._per_ip_stats),
-                rate_hits=sum(1 for s in self._per_ip_stats.values() if s.get("blocked", False)),
+                rate_hits=sum(1 for s in self._per_ip_stats.values() if s.get("blocked", 0)),
             )
             await asyncio.sleep(0.5)
 
     def record_traffic(self, client_ip: str, bytes_count: int) -> dict[str, Any]:
-        now = asyncio.get_event_loop().time()
-        self._traffic_history.append((now, bytes_count))
+        now = time.monotonic()
+        self._timestamps.append(now)
+        while self._timestamps and self._timestamps[0] < now - 1.0:
+            self._timestamps.popleft()
+
         self._stats["total_bytes"] += bytes_count
-
-        if client_ip not in self._per_ip_stats:
-            self._per_ip_stats[client_ip] = {"bytes": 0, "requests": 0, "first_seen": now, "blocked": False}
-
-        stats = self._per_ip_stats[client_ip]
+        stats = self._per_ip_stats.get(client_ip)
+        if stats is None:
+            stats = {"bytes": 0, "requests": 0, "first_seen": now, "last_seen": now, "blocked": 0}
+            self._per_ip_stats[client_ip] = stats
         stats["bytes"] += bytes_count
         stats["requests"] += 1
+        stats["last_seen"] = now
 
-        cutoff = now - self._window_size
-        recent = [(t, b) for t, b in self._traffic_history if t > cutoff]
-        recent_bytes = sum(b for _, b in recent)
-        recent_rps = len(recent) / self._window_size if self._window_size > 0 else 0
-
-        self._stats["peak_rps"] = max(self._stats["peak_rps"], recent_rps)
-        self._stats["peak_bps"] = max(self._stats["peak_bps"], recent_bytes / self._window_size)
+        rps = float(len(self._timestamps))
+        bps = rps * (bytes_count or 1)
+        self._stats["peak_rps"] = max(self._stats["peak_rps"], rps)
+        self._stats["peak_bps"] = max(self._stats["peak_bps"], bps)
+        if now - self._last_prune > 5:
+            self._prune(now)
 
         action = "allow"
-        if recent_rps > self._burst_threshold:
+        if rps > self._burst_threshold:
             action = "throttle"
-            stats["blocked"] = True
-            logger.warning("burst_detected", ip=client_ip, rps=recent_rps)
-
+            stats["blocked"] = stats.get("blocked", 0) + 1
+            logger.warning("burst_detected", ip=client_ip, rps=rps)
         return {
             "action": action,
-            "current_rps": recent_rps,
+            "current_rps": rps,
             "ip_requests": stats["requests"],
             "ip_bytes": stats["bytes"],
         }
+
+    def _prune(self, now: float) -> None:
+        self._last_prune = now
+        if len(self._per_ip_stats) <= self._max_ips:
+            stale = [ip for ip, stats in self._per_ip_stats.items() if now - stats["last_seen"] > self._ip_ttl]
+        else:
+            ordered = sorted(self._per_ip_stats.items(), key=lambda item: item[1]["last_seen"])
+            stale = [ip for ip, _ in ordered[: len(self._per_ip_stats) - self._max_ips]]
+        for ip in stale:
+            self._per_ip_stats.pop(ip, None)
 
     def get_stats(self) -> dict[str, Any]:
         return {

@@ -5,8 +5,9 @@ from typing import Any
 
 import structlog
 
-from core.events import EventType
+from core.events import EventType, event_bus
 from detection.base import BaseDetector
+from detection.pipeline import DetectionPipeline
 from utils.network import get_default_interface
 
 logger = structlog.get_logger(__name__)
@@ -44,7 +45,8 @@ class TrafficMonitor(BaseDetector):
         **kwargs: Any,
     ) -> None:
         self._alert_threshold = alert_threshold
-
+        bus = self.event_bus or event_bus
+        self.pipeline = DetectionPipeline(self.session.session_id, bus=bus)
         has_scapy = False
         try:
             from scapy.all import AsyncSniffer
@@ -75,11 +77,14 @@ class TrafficMonitor(BaseDetector):
                 self.session.update_stats(
                     packets_sent=self._stats["total_packets"],
                     bytes_sent=self._stats["total_bytes"],
+                    packets_received=self._stats["active_connections"],
+                    packets_observed=self._stats["unique_ips"],
                 )
                 await asyncio.sleep(0.25)
         finally:
             if has_scapy:
                 sniffer.stop()
+            self.pipeline.stop()
 
     def _process_packet(self, pkt: Any) -> None:
         try:
@@ -93,6 +98,8 @@ class TrafficMonitor(BaseDetector):
                 src = pkt[IP].src
                 dst = pkt[IP].dst
                 self._connections[f"{src}->{dst}"] += 1
+                if len(self._connections) > 100_000:
+                    self._connections.clear()
                 self._stats["unique_ips"] = len({key.split("->", 1)[0] for key in self._connections})
 
             if TCP in pkt:
@@ -125,22 +132,27 @@ class TrafficMonitor(BaseDetector):
         self._last_packets = self._stats["total_packets"]
         self._last_bytes = self._stats["total_bytes"]
         self._last_check = now
-        if self.event_bus:
-            self.event_bus.publish_sync(
-                EventType.TRAFFIC_SAMPLE,
-                run_id=self.session.session_id,
-                metrics={
-                    "time": time.time(),
-                    "packets_per_sec": self._stats["packets_per_sec"],
-                    "bytes_per_sec": self._stats["bytes_per_sec"],
-                    "connections": self._stats["active_connections"],
-                    "unique_ips": self._stats["unique_ips"],
-                    "tcp_packets": self._stats["tcp_packets"],
-                    "udp_packets": self._stats["udp_packets"],
-                    "icmp_packets": self._stats["icmp_packets"],
-                    "traffic": list(self._traffic_log)[-200:],
-                },
-            )
+        metrics = {
+            "time": time.time(),
+            "packets_per_sec": self._stats["packets_per_sec"],
+            "bytes_per_sec": self._stats["bytes_per_sec"],
+            "connections": self._stats["active_connections"],
+            "unique_ips": self._stats["unique_ips"],
+            "tcp_packets": self._stats["tcp_packets"],
+            "udp_packets": self._stats["udp_packets"],
+            "icmp_packets": self._stats["icmp_packets"],
+            "traffic": list(self._traffic_log)[-200:],
+        }
+        try:
+            result = self.pipeline.process(metrics)
+            self.session.update_stats(rate_hits=len(result.get("anomalies") or []))
+        except Exception as exc:
+            logger.debug("detection_pipeline_error", error=str(exc))
+        (self.event_bus or event_bus).publish_sync(
+            EventType.TRAFFIC_SAMPLE,
+            run_id=self.session.session_id,
+            metrics=metrics,
+        )
 
     def _check_alerts(self) -> None:
         if self._stats["packets_per_sec"] > self._alert_threshold:

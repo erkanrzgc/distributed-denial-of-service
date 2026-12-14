@@ -47,6 +47,8 @@ class ChallengeDefender(BaseDefender):
     def challenge_ip(self, client_ip: str) -> dict[str, Any]:
         if client_ip in self._verified_ips and time.time() - self._verified_ips[client_ip] < self._grace_period:
             return {"challenged": False, "reason": "already_verified"}
+        if len(self._pending_challenges) > 100_000:
+            self._cleanup_expired()
 
         challenge = ProofOfWorkChallenge.create(difficulty=self._difficulty)
         self._pending_challenges[client_ip] = challenge

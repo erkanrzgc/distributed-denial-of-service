@@ -42,6 +42,9 @@ class SlidingWindow:
         if len(self.windows[key]) >= self.max_requests:
             return False
         self.windows[key].append(now)
+        if len(self.windows) > 100_000:
+            for stale in list(self.windows)[:10_000]:
+                self.windows.pop(stale, None)
         return True
 
     def cleanup(self) -> None:

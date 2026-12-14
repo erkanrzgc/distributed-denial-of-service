@@ -425,3 +425,194 @@ async def test_http_connection_mode_reopens_connections():
     assert session.stats.requests_attempted == 5
     assert session.stats.passed_count == 5
     assert len(peers) >= 2
+
+
+@pytest.mark.asyncio
+async def test_scenario_runner_finalizes_on_module_exception(tmp_path, monkeypatch):
+    from core.engine import BaseModule, registry
+
+    class Boom(BaseModule):
+        name = "boom"
+
+        async def run(self, **kwargs):
+            raise RuntimeError("kaboom")
+
+    monkeypatch.setitem(registry.list_attacks(), "http_flood", Boom)
+    target = Target(
+        id="local",
+        profiles=["lab"],
+        url="http://127.0.0.1:9",
+        ips=["127.0.0.1"],
+        allowed_cidrs=["127.0.0.0/8"],
+        allowed_vectors=["http"],
+        health=HealthConfig(enabled=False),
+        limits=TargetLimits(max_rps=10, max_concurrency=2, max_duration=2, max_packets=10),
+    )
+    store = ReportStore(tmp_path / "runs.db")
+    result = await ScenarioRunner(TargetRegistry([target]), store).run(
+        "http", "local", "lab", {"rate": 10, "concurrent": 1, "duration": 1}
+    )
+    assert result["status"] == "failed"
+    assert "kaboom" in result["abort_reason"]
+    saved = store.get_run(result["run_id"])
+    assert saved is not None and saved["status"] == "failed"
+
+
+async def _wait_port(port: int, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), timeout=0.5)
+            writer.close()
+            await writer.wait_closed()
+            return
+        except (OSError, TimeoutError):
+            await asyncio.sleep(0.02)
+    raise AssertionError(f"port {port} did not open")
+
+
+def _free_port() -> int:
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    return port
+
+
+@pytest.mark.asyncio
+async def test_reverse_proxy_forwards_streams_and_blocks_waf():
+    from defense.reverse_proxy import ReverseProxy
+
+    body = b"x" * 200_000
+
+    async def backend_handler(request):
+        return web.Response(body=body, content_type="application/octet-stream")
+
+    backend_app = web.Application()
+    backend_app.router.add_get("/", backend_handler)
+    backend_runner, backend_url = await _start_app(backend_app)
+    session = Session(module="reverse_proxy")
+    proxy = ReverseProxy(session, None)
+    port = _free_port()
+    task = asyncio.create_task(proxy.run(listen=f"127.0.0.1:{port}", backend=backend_url, rate_limit=10_000))
+    try:
+        await _wait_port(port)
+        async with aiohttp.ClientSession() as client:
+            async with client.get(f"http://127.0.0.1:{port}/") as response:
+                assert response.status == 200
+                assert await response.read() == body
+            async with client.get(f"http://127.0.0.1:{port}/?q=1%27%20OR%20%271%27=%271") as response:
+                assert response.status == 403
+    finally:
+        session.stop()
+        await asyncio.wait_for(task, timeout=5)
+        await backend_runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_reverse_proxy_rate_limit_returns_429():
+    from defense.reverse_proxy import ReverseProxy
+
+    async def backend_handler(request):
+        return web.Response(text="ok")
+
+    backend_app = web.Application()
+    backend_app.router.add_get("/", backend_handler)
+    backend_runner, backend_url = await _start_app(backend_app)
+    session = Session(module="reverse_proxy")
+    proxy = ReverseProxy(session, None)
+    port = _free_port()
+    task = asyncio.create_task(proxy.run(listen=f"127.0.0.1:{port}", backend=backend_url, rate_limit=1, rate_window=60))
+    try:
+        await _wait_port(port)
+        async with aiohttp.ClientSession() as client:
+            assert (await client.get(f"http://127.0.0.1:{port}/")).status == 200
+            assert (await client.get(f"http://127.0.0.1:{port}/")).status == 429
+    finally:
+        session.stop()
+        await asyncio.wait_for(task, timeout=5)
+        await backend_runner.cleanup()
+
+
+def test_event_bus_dispatches_from_a_thread(monkeypatch):
+    import threading
+
+    bus = EventBus()
+    seen: list[int] = []
+
+    async def handler(**data):
+        seen.append(data["value"])
+
+    bus.subscribe(EventType.TRAFFIC_SAMPLE, handler)
+
+    async def main():
+        bus.publish_sync(EventType.TRAFFIC_SAMPLE, value=0)
+        thread = threading.Thread(target=lambda: bus.publish_sync(EventType.TRAFFIC_SAMPLE, value=1))
+        thread.start()
+        thread.join()
+        await asyncio.sleep(0.05)
+
+    asyncio.run(main())
+    assert seen == [0, 1]
+
+
+def test_dynamic_firewall_parses_connections_and_blocks(monkeypatch):
+    from defense.dynamic_firewall import DynamicFirewall
+
+    firewall = DynamicFirewall(Session(), None)
+    output = """State Recv-Q Send-Q Local Address:Port Peer Address:Port
+ESTAB 0 0 172.30.0.10:80 203.0.113.5:5555
+ESTAB 0 0 172.30.0.10:80 203.0.113.5:5556
+ESTAB 0 0 172.30.0.10:80 198.51.100.9:4444
+"""
+    monkeypatch.setattr(
+        "defense.dynamic_firewall.subprocess.run",
+        lambda *args, **kwargs: type("Result", (), {"stdout": output})(),
+    )
+    counts = firewall._connection_counts()
+    assert counts["203.0.113.5"] == 2
+    blocked: list[str] = []
+    monkeypatch.setattr(firewall, "block_ip", lambda ip, reason="ddos": blocked.append(ip))
+    firewall._threshold_connections = 2
+    asyncio.run(firewall._monitor_connections())
+    assert blocked == ["203.0.113.5"]
+
+
+def test_observer_run_store_is_bounded_and_expires():
+    from observer.server import MAX_RUNS, ObserverState
+
+    state = ObserverState()
+    for index in range(MAX_RUNS + 10):
+        state.add_run(f"run{index}", {"started_at": 1.0})
+    assert len(state.runs) == MAX_RUNS
+    state.add_run("stale", {"started_at": 1.0})
+    state.runs["old"] = {"started_at": 1.0}
+    state.get_run("missing")
+    assert "old" not in state.runs
+
+
+def test_report_store_prunes_old_runs(tmp_path):
+    store = ReportStore(tmp_path / "runs.db")
+    store.save_run(
+        {
+            "run_id": "old",
+            "target_id": "t",
+            "profile": "lab",
+            "scenario": "http",
+            "status": "passed",
+            "created_at": 1.0,
+        }
+    )
+    store.save_run(
+        {
+            "run_id": "new",
+            "target_id": "t",
+            "profile": "lab",
+            "scenario": "http",
+            "status": "passed",
+            "created_at": time.time(),
+        }
+    )
+    assert store.prune(retention_days=1) == 1
+    assert store.get_run("old") is None
+    assert store.get_run("new") is not None

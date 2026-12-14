@@ -358,8 +358,14 @@ class TargetRegistry:
         return ValidationResult(not errors, errors, warnings, sorted(resolved))
 
 
-def make_ephemeral_lab_target(target_id: str, endpoint: str, limits: TargetLimits) -> Target:
-    """Create a guarded compatibility target for loopback/private legacy commands."""
+def make_ephemeral_lab_target(
+    target_id: str, endpoint: str, limits: TargetLimits, *, allow_public: bool = False
+) -> Target:
+    """Create a guarded compatibility target for direct commands.
+
+    Private/lab addresses are always accepted. Public addresses require an
+    explicit opt-in (``--allow-public`` or a manifest).
+    """
     parsed = urlparse(endpoint if "://" in endpoint else f"//{endpoint}")
     host = parsed.hostname or endpoint
     addresses = list(_resolve(host))
@@ -369,9 +375,10 @@ def make_ephemeral_lab_target(target_id: str, endpoint: str, limits: TargetLimit
     for address in addresses:
         ip = ipaddress.ip_address(address)
         if not (ip.is_private or ip.is_loopback or ip.is_link_local):
-            raise TargetValidationError(
-                "legacy direct targets are limited to private/lab addresses; use targets.yaml for real sites"
-            )
+            if not allow_public:
+                raise TargetValidationError(
+                    f"{host} resolves to public {address}; pass --allow-public or declare it in targets.yaml"
+                )
         networks.append(f"{address}/{32 if ip.version == 4 else 128}")
     return Target(
         id=target_id,

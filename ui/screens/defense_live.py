@@ -125,14 +125,21 @@ class DefenseLiveScreen(Screen):
         module = module_cls(session=session, event_bus=None)
 
         async def run_defense():
-            kwargs = {
-                "listen": "0.0.0.0:8080",
-                "backend": "http://localhost:3000",
-                "rate_limit": 100,
-            }
+            defense = self.config["defense_type"]
+            kwargs: dict = {}
+            if defense == "reverse_proxy":
+                kwargs = {"listen": "0.0.0.0:8080", "backend": "http://localhost:3000", "rate_limit": 100}
+            elif defense == "rate_limiter":
+                kwargs = {"max_rate": 100, "window_secs": 60}
+            elif defense == "data_guard":
+                kwargs = {"max_body_size": 10485760, "entropy_threshold": 5.5}
+            elif defense == "dynamic_firewall":
+                kwargs = {"threshold_connections": 100, "block_duration": 60}
+            elif defense == "traffic_shaper":
+                kwargs = {"burst_threshold": 5000}
             await module.start(**kwargs)
 
-        self._task = asyncio.create_task(run_defense())
+        self._task: asyncio.Task | None = asyncio.create_task(run_defense())
 
     def _update_stats(self) -> None:
         session = getattr(self, "_session", None)

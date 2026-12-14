@@ -21,6 +21,7 @@ class AlertSystem(BaseDetector):
     def __init__(self, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
         self._alert_queue: asyncio.Queue = asyncio.Queue()
+        self._http: aiohttp.ClientSession | None = None
         self._webhook_url: str | None = None
         self._slack_webhook: str | None = None
         self._email_to: str | None = None
@@ -67,6 +68,7 @@ class AlertSystem(BaseDetector):
         bus.subscribe(EventType.DETECT_FINGERPRINT, self._on_alert_event)
 
         logger.info("alert_system_started", webhook=bool(webhook_url), email=bool(email_to), slack=bool(slack_webhook))
+        self._http = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5))
 
         try:
             while not self.session.is_stopped:
@@ -77,6 +79,12 @@ class AlertSystem(BaseDetector):
                 )
                 await asyncio.sleep(0.2)
         finally:
+            try:
+                await self._process_queue()
+            except Exception:
+                pass
+            if self._http:
+                await self._http.close()
             bus.unsubscribe(EventType.DETECT_ALERT, self._on_alert_event)
             bus.unsubscribe(EventType.DEFENSE_ALERT, self._on_alert_event)
             bus.unsubscribe(EventType.DETECT_ANOMALY, self._on_alert_event)
@@ -137,11 +145,17 @@ class AlertSystem(BaseDetector):
 
     async def _send_webhook(self, title: str, message: str, severity: str) -> None:
         assert self._webhook_url is not None
-        async with aiohttp.ClientSession() as session:
-            payload = {"title": title, "message": message, "severity": severity, "timestamp": time.time()}
-            async with session.post(self._webhook_url, json=payload, timeout=aiohttp.ClientTimeout(total=5)) as resp:
-                if resp.status < 400:
-                    self._stats["webhooks_sent"] += 1
+        assert self._http is not None
+        payload = {"title": title, "message": message, "severity": severity, "timestamp": time.time()}
+        for attempt in range(2):
+            try:
+                async with self._http.post(self._webhook_url, json=payload) as resp:
+                    if resp.status < 400:
+                        self._stats["webhooks_sent"] += 1
+                        return
+            except (aiohttp.ClientError, TimeoutError):
+                if attempt:
+                    raise
 
     async def _send_slack(self, title: str, message: str, severity: str) -> None:
         assert self._slack_webhook is not None

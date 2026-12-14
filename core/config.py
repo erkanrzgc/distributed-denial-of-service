@@ -1,10 +1,11 @@
 import os
 from pathlib import Path
+from pathlib import Path as _Path
 from typing import Any
 
 import structlog
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 CONFIG_DIR = Path(os.environ.get("DDOS_CONFIG_DIR", Path.home() / ".config" / "ddos-toolkit"))
 CONFIG_FILE = CONFIG_DIR / "config.yaml"
@@ -13,6 +14,7 @@ logger = structlog.get_logger(__name__)
 
 
 class AttackConfig(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
     default_rate: int = Field(default=1000, ge=1)
     default_concurrency: int = Field(default=100, ge=1, le=10000)
     default_duration: int = Field(default=30, ge=1)
@@ -27,6 +29,7 @@ class AttackConfig(BaseModel):
 
 
 class DefenseConfig(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
     proxy_listen: str = "0.0.0.0:8080"
     proxy_backend: str = "http://localhost:3000"
     rate_limit: int = Field(default=100, ge=1)
@@ -38,6 +41,7 @@ class DefenseConfig(BaseModel):
 
 
 class AlertConfig(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
     webhook_url: str | None = None
     email: str | None = None
     slack_webhook: str | None = None
@@ -46,6 +50,7 @@ class AlertConfig(BaseModel):
 
 
 class UIConfig(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
     theme: str = "dark"
     refresh_rate: int = Field(default=250, ge=50, le=5000)
     mouse_support: bool = True
@@ -53,6 +58,7 @@ class UIConfig(BaseModel):
 
 
 class ToolkitConfig(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
     attack: AttackConfig = Field(default_factory=AttackConfig)
     defense: DefenseConfig = Field(default_factory=DefenseConfig)
     alert: AlertConfig = Field(default_factory=AlertConfig)
@@ -74,9 +80,12 @@ class ToolkitConfig(BaseModel):
     def save(self) -> None:
         try:
             CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-            CONFIG_FILE.write_text(yaml.dump(self.model_dump(), default_flow_style=False))
+            temporary = _Path(str(CONFIG_FILE) + ".tmp")
+            temporary.write_text(yaml.dump(self.model_dump(), default_flow_style=False))
+            os.chmod(temporary, 0o600)
+            temporary.replace(CONFIG_FILE)
             logger.info("config_saved", path=str(CONFIG_FILE))
-        except Exception as e:
+        except (OSError, ValueError) as e:
             logger.error("config_save_failed", error=str(e))
 
     def get(self, path: str, default: Any = None) -> Any:

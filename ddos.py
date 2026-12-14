@@ -63,6 +63,7 @@ def attack() -> None:
 @click.option("--timeout", default=30.0, type=float, help="Per-request timeout (seconds)")
 @click.option("--insecure", is_flag=True, help="Disable TLS verification")
 @click.option("--http2", is_flag=True, help="Use HTTP/2 (needs the stress extra)")
+@click.option("--allow-public", is_flag=True, help="Allow a direct target outside a manifest")
 def http_flood_cmd(
     target: str,
     port: int,
@@ -81,6 +82,7 @@ def http_flood_cmd(
     timeout: float,
     insecure: bool,
     http2: bool,
+    allow_public: bool,
     assert_p95: float,
     assert_error_rate: float,
     assert_min_rps: float,
@@ -110,6 +112,7 @@ def http_flood_cmd(
         request_timeout=timeout,
         verify_tls=not insecure,
         http2=http2,
+        allow_public=allow_public,
     )
 
 
@@ -121,8 +124,16 @@ def http_flood_cmd(
 @click.option("--source-ip", help="Source address used with --spoof")
 @click.option("--batch", default=0, type=int, help="Packets per sendmmsg batch (0=auto)")
 @click.option("--threads", "-n", default=10, type=int, help="Worker processes")
+@click.option("--allow-public", is_flag=True, help="Allow a direct target outside a manifest")
 def syn_flood_cmd(
-    target: str, port: int, rate: int, spoof: bool, source_ip: str | None, batch: int, threads: int
+    target: str,
+    port: int,
+    rate: int,
+    spoof: bool,
+    source_ip: str | None,
+    batch: int,
+    threads: int,
+    allow_public: bool,
 ) -> None:
     from attack.syn_flood import SYNFloodAttack
 
@@ -135,6 +146,7 @@ def syn_flood_cmd(
         source_ip=source_ip,
         batch=batch,
         threads=threads,
+        allow_public=allow_public,
     )
 
 
@@ -147,6 +159,7 @@ def syn_flood_cmd(
 @click.option("--source-ip", help="Source address used with --spoof")
 @click.option("--batch", default=0, type=int, help="Packets per sendmmsg batch (0=auto)")
 @click.option("--threads", "-n", default=10, type=int, help="Worker processes")
+@click.option("--allow-public", is_flag=True, help="Allow a direct target outside a manifest")
 def udp_flood_cmd(
     target: str,
     port: int,
@@ -156,6 +169,7 @@ def udp_flood_cmd(
     source_ip: str | None,
     batch: int,
     threads: int,
+    allow_public: bool,
 ) -> None:
     from attack.udp_flood import UDPFloodAttack
 
@@ -169,6 +183,7 @@ def udp_flood_cmd(
         source_ip=source_ip,
         batch=batch,
         threads=threads,
+        allow_public=allow_public,
     )
 
 
@@ -200,7 +215,16 @@ def layer7_cmd(target: str, concurrent: int, rate: int) -> None:
 @click.option("--spoof/--no-spoof", default=False)
 @click.option("--source-ip", help="Explicit owned source address when spoofing")
 @click.option("--threads", "-n", default=10, type=int, help="Worker processes")
-def icmp_flood_cmd(target: str, rate: int, packet_size: int, spoof: bool, source_ip: str | None, threads: int) -> None:
+@click.option("--allow-public", is_flag=True, help="Allow a direct target outside a manifest")
+def icmp_flood_cmd(
+    target: str,
+    rate: int,
+    packet_size: int,
+    spoof: bool,
+    source_ip: str | None,
+    threads: int,
+    allow_public: bool,
+) -> None:
     from attack.icmp_flood import ICMPFloodAttack
 
     _run_attack(
@@ -211,6 +235,7 @@ def icmp_flood_cmd(target: str, rate: int, packet_size: int, spoof: bool, source
         spoof=spoof,
         source_ip=source_ip,
         threads=threads,
+        allow_public=allow_public,
     )
 
 
@@ -219,7 +244,8 @@ def icmp_flood_cmd(target: str, rate: int, packet_size: int, spoof: bool, source
 @click.option("--reflector", "-r", required=True, help="Reflector server IP")
 @click.option("--service", "-s", default="dns", type=click.Choice(["dns", "ntp", "memcached", "ssdp"]))
 @click.option("--rate", default=100, type=int)
-def amp_cmd(target: str, reflector: str, service: str, rate: int) -> None:
+@click.option("--allow-public", is_flag=True, help="Allow a public reflector/victim outside a manifest")
+def amp_cmd(target: str, reflector: str, service: str, rate: int, allow_public: bool) -> None:
     from attack.amplification import AmplificationAttack
 
     svc_ports = {"dns": 53, "ntp": 123, "memcached": 11211, "ssdp": 1900}
@@ -231,6 +257,7 @@ def amp_cmd(target: str, reflector: str, service: str, rate: int) -> None:
         service=service,
         rate=rate,
         spoof_src=target,
+        allow_public=allow_public,
     )
 
 
@@ -302,6 +329,7 @@ def stress() -> None:
 @click.option("--timeout", default=30.0, type=float, help="Per-request timeout (seconds)")
 @click.option("--insecure", is_flag=True, help="Disable TLS verification")
 @click.option("--http2", is_flag=True, help="Use HTTP/2 (needs the stress extra)")
+@click.option("--allow-public", is_flag=True, help="Allow a direct target outside a manifest")
 @click.option("--assert-p95", default=0.0, type=float, help="Fail if p95 latency exceeds this (ms)")
 @click.option("--assert-error-rate", default=0.0, type=float, help="Fail if error rate exceeds this (percent)")
 @click.option("--assert-min-rps", default=0.0, type=float, help="Fail if achieved RPS is below this")
@@ -322,6 +350,7 @@ def stress_http(
     timeout: float,
     insecure: bool,
     http2: bool,
+    allow_public: bool,
     assert_p95: float,
     assert_error_rate: float,
     assert_min_rps: float,
@@ -350,6 +379,7 @@ def stress_http(
         request_timeout=timeout,
         verify_tls=not insecure,
         http2=http2,
+        allow_public=allow_public,
         _assertions={
             "p95": assert_p95,
             "error_rate": assert_error_rate,
@@ -723,6 +753,12 @@ def recon_cmd(target: str, no_ports: bool) -> None:
     click.echo()
 
 
+def _is_private_cidr(cidr: str) -> bool:
+    import ipaddress
+
+    return ipaddress.ip_network(cidr, strict=False).is_private
+
+
 def _parse_headers(items: tuple[str, ...]) -> dict[str, str]:
     headers: dict[str, str] = {}
     for item in items:
@@ -786,7 +822,7 @@ def parse_ramp(s: str) -> tuple[int, int, float]:
         return (0, 0, 0)
 
 
-def _run_attack(cls, target: str, **kwargs):
+def _run_attack(cls, target: str, *, allow_public: bool = False, **kwargs):
     from core.scenarios import ScenarioRunner
     from core.targets import TargetLimits, TargetRegistry, make_ephemeral_lab_target
 
@@ -824,15 +860,18 @@ def _run_attack(cls, target: str, **kwargs):
 
                 reflector = str(kwargs.get("reflector_ip") or "")
                 reflector_ip = resolve_ipv4(reflector)
-                ephemeral = make_ephemeral_lab_target("legacy-lab", reflector_ip, limits)
+                ephemeral = make_ephemeral_lab_target("legacy-lab", reflector_ip, limits, allow_public=allow_public)
                 victim_ip = resolve_ipv4(target)
                 ephemeral.allowed_cidrs = sorted({*ephemeral.allowed_cidrs, f"{victim_ip}/32", f"{reflector_ip}/32"})
                 ephemeral.closed_topology = True
                 ephemeral.reflectors = [reflector_ip]
             else:
-                ephemeral = make_ephemeral_lab_target("legacy-lab", target, limits)
+                ephemeral = make_ephemeral_lab_target("legacy-lab", target, limits, allow_public=allow_public)
         except Exception as exc:
             raise click.ClickException(str(exc)) from exc
+        public = [cidr for cidr in ephemeral.allowed_cidrs if not _is_private_cidr(cidr)]
+        if public:
+            click.echo(f"public target resolved: {', '.join(public)} (outside manifest guard)", err=True)
         registry_ = TargetRegistry([ephemeral])
         target_id = ephemeral.id
 
