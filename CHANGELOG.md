@@ -17,9 +17,13 @@
 
 ### Changed
 
-- HTTP workers are forked after optional imports and get a 30 s startup
-  deadline, avoiding rare fork/import stalls on busy hosts.
-- Test suite grew to 195 tests at ~82% coverage, covering alerts, firewall
+- HTTP worker readiness now uses one shared flag per worker. The previous
+  lock-free `+=` counter could lose increments when several forked workers
+  started at once, so the parent waited forever on workers that were already
+  running (the intermittent "http workers failed to start" stall). A one-shot
+  retry with a clean process set remains as a safety net, and workers are
+  forked after optional imports with a 30 s startup deadline.
+- Test suite grew to 196 tests at ~82% coverage, covering alerts, firewall
   rules, network helpers, observer errors, profiler and monitor paths.
 
 ## 1.1.0

@@ -30,6 +30,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+HTTP_WORKER_STARTUP_TIMEOUT = 30.0
+
 LATENCY_MS = (
     0.5,
     1,
@@ -347,7 +349,7 @@ async def _worker(ctx: WorkerContext) -> None:
     connections = max(1, job.concurrent // job.workers)
     rate = WorkerRate(job.rate / job.workers)
     tasks = [asyncio.create_task(_connection_loop(ctx, index, rate)) for index in range(connections)]
-    ctx.ready.value += 1
+    ctx.ready[ctx.index] = 1
     while not ctx.start.is_set():
         await asyncio.sleep(0.02)
     try:
@@ -420,7 +422,7 @@ async def _worker_h2(ctx: WorkerContext) -> None:
         headers=headers,
     ) as client:
         tasks = [asyncio.create_task(_h2_connection(ctx, index, rate, client)) for index in range(connections)]
-        ctx.ready.value += 1
+        ctx.ready[ctx.index] = 1
         while not ctx.start.is_set():
             await asyncio.sleep(0.02)
         try:
@@ -432,6 +434,13 @@ async def _worker_h2(ctx: WorkerContext) -> None:
 
 
 def _worker_main(ctx: WorkerContext) -> None:
+    import os
+
+    if os.environ.get("DDOS_HTTP_STARTUP_DEBUG"):
+        import faulthandler
+        import sys
+
+        faulthandler.dump_traceback_later(8, exit=True, file=sys.stderr)
     try:
         import uvloop
 
@@ -510,45 +519,72 @@ async def run_job(session: Any, job: HttpJob) -> dict[str, Any]:
     errors = ctx.Array("Q", workers * ERROR_SLOTS, lock=False)
     statuses = ctx.Array("Q", workers * STATUS_SLOTS, lock=False)
     latency = ctx.Array("Q", workers * len(LATENCY_MID), lock=False)
-    ready = ctx.Value("i", 0, lock=False)
+    ready = ctx.Array("b", workers, lock=False)  # one slot per worker: lock-free and race-free
     start = ctx.Event()
     stop = ctx.Event()
 
     base, remainder = divmod(job.max_requests, workers) if job.max_requests else (0, 0)
-    processes: list[Any] = []
-    for index in range(workers):
-        context = WorkerContext(
-            job=job,
-            index=index,
-            attempts=attempts,
-            success=success,
-            bytes_received=bytes_received,
-            bytes_sent=bytes_sent,
-            errors=errors,
-            statuses=statuses,
-            latency=latency,
-            ready=ready,
-            start=start,
-            stop=stop,
-            share=base + (1 if index < remainder else 0),
-        )
-        process = ctx.Process(target=_worker_main, args=(context,), daemon=True)
-        process.start()
-        processes.append(process)
+
+    def spawn_workers() -> list[Any]:
+        procs: list[Any] = []
+        for index in range(workers):
+            context = WorkerContext(
+                job=job,
+                index=index,
+                attempts=attempts,
+                success=success,
+                bytes_received=bytes_received,
+                bytes_sent=bytes_sent,
+                errors=errors,
+                statuses=statuses,
+                latency=latency,
+                ready=ready,
+                start=start,
+                stop=stop,
+                share=base + (1 if index < remainder else 0),
+            )
+            process = ctx.Process(target=_worker_main, args=(context,), daemon=True)
+            process.start()
+            procs.append(process)
+        return procs
+
+    def stop_workers(procs: list[Any]) -> None:
+        stop.set()
+        for process in procs:
+            process.join(timeout=2)
+        for process in procs:
+            if process.is_alive():
+                process.terminate()
+        for process in procs:
+            process.join(timeout=1)
 
     started = time.monotonic()
     session._latency_hist = RemoteHistogram(latency, workers)
+    processes = spawn_workers()
     try:
-        deadline = started + 30
-        while ready.value < workers and not stop.is_set():
-            if time.monotonic() > deadline:
-                session.fail("http workers failed to start")
-                return {"ok": False}
-            if any(not process.is_alive() for process in processes):
-                session.fail("an http worker died during startup")
-                stop.set()
-                return {"ok": False}
-            await asyncio.sleep(0.02)
+        for attempt in range(2):
+            deadline = time.monotonic() + HTTP_WORKER_STARTUP_TIMEOUT
+            while sum(ready) < workers and not stop.is_set():
+                if time.monotonic() > deadline:
+                    break
+                if any(not process.is_alive() for process in processes):
+                    break
+                await asyncio.sleep(0.02)
+            if sum(ready) >= workers:
+                break
+            stop_workers(processes)
+            if attempt == 0:
+                # A forked worker can occasionally stall before its first
+                # event-loop tick (fork/import interaction). Retry once with
+                # a clean process set before reporting a failure.
+                print("http worker startup stalled; retrying", flush=True)
+                for index in range(workers):
+                    ready[index] = 0
+                stop.clear()
+                processes = spawn_workers()
+                continue
+            session.fail("http workers failed to start")
+            return {"ok": False}
         start.set()
         while not session.is_stopped:
             session.stats.requests_attempted = sum(attempts)

@@ -163,3 +163,37 @@ async def test_packet_engine_udp_fallback_without_sendmmsg(monkeypatch):
     monkeypatch.setattr("engines.packet.mmsg.SendMMsg.available", classmethod(lambda cls: False))
     attempts, sent, received = await _run_udp(rate=1000, workers=1, max_packets=10)
     assert attempts == 10 and sent == 10 and received >= 10
+
+
+@pytest.mark.asyncio
+async def test_http_worker_startup_retries_after_stall(monkeypatch, capfd):
+    import multiprocessing as mp
+    import time
+
+    from engines.http import engine as http_engine
+    from engines.http.engine import HttpJob, run_job
+
+    monkeypatch.setattr(http_engine, "HTTP_WORKER_STARTUP_TIMEOUT", 0.05)
+    counter = mp.get_context("fork").Value("i", 0)
+
+    def fake_worker(ctx):
+        with counter.get_lock():
+            counter.value += 1
+            current = counter.value
+        if current <= ctx.job.workers:
+            return
+        ctx.ready[ctx.index] = 1
+        while not ctx.stop.is_set():
+            time.sleep(0.01)
+
+    monkeypatch.setattr(http_engine, "_worker_main", fake_worker)
+    session = Session(module="http")
+    session.start()
+    job = HttpJob(url="http://127.0.0.1:1", rate=10, concurrent=2, workers=2, duration=0.15)
+    try:
+        result = await asyncio.wait_for(run_job(session, job), timeout=10)
+    finally:
+        session.stop()
+    assert result["ok"] is True
+    assert counter.value == 4
+    assert "retrying" in capfd.readouterr().out
