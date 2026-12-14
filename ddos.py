@@ -1211,7 +1211,10 @@ def dist_run_cmd(
         "duration": parse_duration(duration),
         "max_requests": requests,
         "agents": agents,
-        "settings": {key: value for key, value in (item.split("=", 1) for item in settings if "=" in item)},
+        "settings": {
+            key.strip(): _parse_value(value.strip())
+            for key, value in (item.split("=", 1) for item in settings if "=" in item)
+        },
     }
     headers = {"Authorization": f"Bearer {token}"}
 
