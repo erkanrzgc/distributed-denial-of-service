@@ -3,7 +3,6 @@ import socket
 import subprocess
 import time
 from dataclasses import dataclass
-from typing import Optional
 
 import structlog
 
@@ -22,6 +21,7 @@ def get_interfaces() -> list[NetworkInterface]:
     interfaces = []
     try:
         import netifaces
+
         for iface in netifaces.interfaces():
             addrs = netifaces.ifaddresses(iface)
             ip = ""
@@ -30,17 +30,13 @@ def get_interfaces() -> list[NetworkInterface]:
                 ip = addrs[netifaces.AF_INET][0].get("addr", "")
             if netifaces.AF_LINK in addrs:
                 mac = addrs[netifaces.AF_LINK][0].get("addr", "")
-            interfaces.append(NetworkInterface(
-                name=iface, ip=ip, mac=mac,
-                is_up=bool(ip)
-            ))
+            interfaces.append(NetworkInterface(name=iface, ip=ip, mac=mac, is_up=bool(ip)))
     except ImportError:
         try:
-            result = subprocess.run(
-                ["ip", "-j", "addr"], capture_output=True, text=True, timeout=5
-            )
+            result = subprocess.run(["ip", "-j", "addr"], capture_output=True, text=True, timeout=5)
             if result.returncode == 0:
                 import json
+
                 data = json.loads(result.stdout)
                 for entry in data:
                     ifname = entry.get("ifname", "unknown")
@@ -51,27 +47,24 @@ def get_interfaces() -> list[NetworkInterface]:
                             ip_addr = addr.get("local", "")
                     if ip_addr:
                         mac_addr = entry.get("address", "")
-                        interfaces.append(NetworkInterface(
-                            name=ifname, ip=ip_addr, mac=mac_addr,
-                            is_up=entry.get("operstate") == "UP"
-                        ))
+                        interfaces.append(
+                            NetworkInterface(
+                                name=ifname, ip=ip_addr, mac=mac_addr, is_up=entry.get("operstate") == "UP"
+                            )
+                        )
         except Exception as e:
             logger.warning("interface_detect_failed", error=str(e))
             try:
                 hostname = socket.gethostname()
                 ip = socket.gethostbyname(hostname)
-                interfaces.append(NetworkInterface(
-                    name="default", ip=ip, mac="unknown", is_up=True
-                ))
+                interfaces.append(NetworkInterface(name="default", ip=ip, mac="unknown", is_up=True))
             except Exception:
-                interfaces.append(NetworkInterface(
-                    name="lo", ip="127.0.0.1", mac="00:00:00:00:00:00", is_up=True
-                ))
+                interfaces.append(NetworkInterface(name="lo", ip="127.0.0.1", mac="00:00:00:00:00:00", is_up=True))
 
     return interfaces
 
 
-def get_default_interface() -> Optional[NetworkInterface]:
+def get_default_interface() -> NetworkInterface | None:
     ifaces = get_interfaces()
     for iface in ifaces:
         if iface.is_up and iface.name not in ("lo", "loopback"):
@@ -86,11 +79,11 @@ def resolve_host(host: str, port: int) -> tuple[str, int]:
     try:
         addrs = socket.getaddrinfo(host, port, socket.AF_UNSPEC, socket.SOCK_STREAM)
         for addr in addrs:
-            family, socktype, proto, canonname, sockaddr = addr
-            ip = sockaddr[0]
-            port = sockaddr[1]
+            family, _socktype, _proto, _canonname, sockaddr = addr
+            ip = str(sockaddr[0])
+            resolved_port = int(sockaddr[1])
             if family == socket.AF_INET:
-                return (ip, port)
+                return (ip, resolved_port)
         raise socket.gaierror("no IPv4 address found")
     except socket.gaierror:
         return (host, port)
@@ -98,13 +91,11 @@ def resolve_host(host: str, port: int) -> tuple[str, int]:
 
 async def check_port(host: str, port: int, timeout: float = 3.0) -> bool:
     try:
-        _, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port), timeout=timeout
-        )
+        _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=timeout)
         writer.close()
         await writer.wait_closed()
         return True
-    except (asyncio.TimeoutError, OSError):
+    except (TimeoutError, OSError):
         return False
 
 

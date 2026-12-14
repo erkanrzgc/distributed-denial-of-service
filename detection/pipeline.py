@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from typing import Any, Optional
+from typing import Any
 
 from core.events import EventBus, EventType, event_bus
 from core.session import Session
@@ -35,10 +35,10 @@ class MetricWindow:
             "protocol": max(
                 ("TCP", "UDP", "ICMP"),
                 key=lambda protocol: sum(1 for item in traffic if item.get("proto") == protocol),
-            ) if traffic else "OTHER",
-            "packet_size_avg": (
-                sum(int(item.get("size", 0)) for item in traffic) / len(traffic) if traffic else 0
-            ),
+            )
+            if traffic
+            else "OTHER",
+            "packet_size_avg": (sum(int(item.get("size", 0)) for item in traffic) / len(traffic) if traffic else 0),
         }
 
 
@@ -49,7 +49,7 @@ class DetectionPipeline:
         self,
         run_id: str,
         *,
-        bus: Optional[EventBus] = None,
+        bus: EventBus | None = None,
         baseline_samples: int = 10,
         window_seconds: float = 2.0,
     ) -> None:
@@ -72,7 +72,7 @@ class DetectionPipeline:
             self.bus.unsubscribe(EventType.TRAFFIC_SAMPLE, self._on_sample)
             self._subscribed = False
 
-    def _on_sample(self, metrics: Optional[dict[str, Any]] = None, **data: Any) -> None:
+    def _on_sample(self, metrics: dict[str, Any] | None = None, **data: Any) -> None:
         self.process(metrics or data)
 
     def process(self, sample: dict[str, Any]) -> dict[str, Any]:
@@ -87,9 +87,7 @@ class DetectionPipeline:
         )
         entropy_result: dict[str, Any] = {"alerts": []}
         if aggregate["src_ips"] and aggregate["dst_ips"]:
-            entropy_result = self.entropy.analyze_traffic(
-                aggregate["src_ips"], aggregate["dst_ips"]
-            )
+            entropy_result = self.entropy.analyze_traffic(aggregate["src_ips"], aggregate["dst_ips"])
         fingerprint = self.fingerprint.create_fingerprint(
             {
                 "rate": aggregate["packets_per_sec"],

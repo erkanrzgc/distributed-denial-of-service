@@ -49,9 +49,9 @@ class ObserverState:
         try:
             with open("/proc/net/snmp", encoding="utf-8") as handle:
                 lines = [line.strip().split() for line in handle if ":" in line]
-            for header, values in zip(lines[0::2], lines[1::2]):
+            for header, values in zip(lines[0::2], lines[1::2], strict=False):
                 names = [item.rstrip(":") for item in header]
-                data = dict(zip(names[1:], (int(item) for item in values[1:])))
+                data = dict(zip(names[1:], (int(item) for item in values[1:]), strict=False))
                 section = names[0].lower()
                 if section == "ip":
                     counters["ip"] = data.get("InReceives", 0)
@@ -90,13 +90,9 @@ class ObserverState:
         }
         packet_delta = max(0, current.get("ip", 0) - int(baseline.get("ip", 0)))
         current_open = max(0, self.open_connections() - int(run.get("open_start", 0)))
-        run["max_open_connections"] = max(
-            int(run.get("max_open_connections", 0)), current_open
-        )
+        run["max_open_connections"] = max(int(run.get("max_open_connections", 0)), current_open)
         if run.get("stopped_at") and run["max_open_connections"] > 0 and not run["connection_durations"]:
-            run["connection_durations"].append(
-                max(0.0, float(run["stopped_at"]) - float(run["started_at"]))
-            )
+            run["connection_durations"].append(max(0.0, float(run["stopped_at"]) - float(run["started_at"])))
         return {
             **_plain(run),
             "packets_observed": max(int(run["packets_observed"]), packet_delta),

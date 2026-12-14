@@ -1,7 +1,7 @@
 import html
 import re
 import unicodedata
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 import structlog
@@ -89,12 +89,14 @@ class WAF(BaseDefender):
             for pattern in SQL_INJECTION_PATTERNS:
                 match = pattern.search(content)
                 if match:
-                    findings.append({
-                        "type": "SQL_INJECTION",
-                        "pattern": pattern.pattern,
-                        "match": match.group()[:50],
-                        "source": source,
-                    })
+                    findings.append(
+                        {
+                            "type": "SQL_INJECTION",
+                            "pattern": pattern.pattern,
+                            "match": match.group()[:50],
+                            "source": source,
+                        }
+                    )
                     self._stats["sqli_detected"] += 1
                     logger.warning("waf_sqli_detected", source=source, match=match.group()[:50])
                     break
@@ -103,12 +105,14 @@ class WAF(BaseDefender):
             for pattern in XSS_PATTERNS:
                 match = pattern.search(content)
                 if match:
-                    findings.append({
-                        "type": "XSS",
-                        "pattern": pattern.pattern,
-                        "match": match.group()[:50],
-                        "source": source,
-                    })
+                    findings.append(
+                        {
+                            "type": "XSS",
+                            "pattern": pattern.pattern,
+                            "match": match.group()[:50],
+                            "source": source,
+                        }
+                    )
                     self._stats["xss_detected"] += 1
                     logger.warning("waf_xss_detected", source=source, match=match.group()[:50])
                     break
@@ -117,12 +121,14 @@ class WAF(BaseDefender):
             for pattern in PATH_TRAVERSAL_PATTERNS:
                 match = pattern.search(content)
                 if match:
-                    findings.append({
-                        "type": "PATH_TRAVERSAL",
-                        "pattern": pattern.pattern,
-                        "match": match.group()[:50],
-                        "source": source,
-                    })
+                    findings.append(
+                        {
+                            "type": "PATH_TRAVERSAL",
+                            "pattern": pattern.pattern,
+                            "match": match.group()[:50],
+                            "source": source,
+                        }
+                    )
                     self._stats["traversal_detected"] += 1
                     logger.warning("waf_traversal_detected", source=source, match=match.group()[:50])
                     break
@@ -131,12 +137,14 @@ class WAF(BaseDefender):
             for pattern in COMMAND_INJECTION:
                 match = pattern.search(content)
                 if match:
-                    findings.append({
-                        "type": "COMMAND_INJECTION",
-                        "pattern": pattern.pattern,
-                        "match": match.group()[:50],
-                        "source": source,
-                    })
+                    findings.append(
+                        {
+                            "type": "COMMAND_INJECTION",
+                            "pattern": pattern.pattern,
+                            "match": match.group()[:50],
+                            "source": source,
+                        }
+                    )
                     self._stats["cmdi_detected"] += 1
                     logger.warning("waf_cmdi_detected", source=source, match=match.group()[:50])
                     break
@@ -158,7 +166,7 @@ class WAF(BaseDefender):
             normalized = decoded
         return normalized.replace("\x00", "")
 
-    def scan_request(self, method: str, path: str, headers: dict, body: Optional[str] = None) -> list[dict[str, Any]]:
+    def scan_request(self, method: str, path: str, headers: dict, body: str | None = None) -> list[dict[str, Any]]:
         findings: list[dict[str, Any]] = []
         parsed = urlsplit(path)
         findings.extend(self.scan(parsed.path or "/", source="url.path"))

@@ -1,7 +1,7 @@
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal
 from textual.screen import Screen
-from textual.widgets import Button, Footer, Header, Label, Static
+from textual.widgets import Button, Footer, Header, Static
 
 
 class DetectionMenuScreen(Screen):
@@ -30,8 +30,11 @@ class DetectionMenuScreen(Screen):
     ]
 
     DETECT_MAP = {
-        "btn_monitor": "monitor", "btn_anomaly": "anomaly", "btn_entropy": "entropy",
-        "btn_fingerprint": "fingerprint", "btn_alert": "alert",
+        "btn_monitor": "monitor",
+        "btn_anomaly": "anomaly",
+        "btn_entropy": "entropy",
+        "btn_fingerprint": "fingerprint",
+        "btn_alert": "alert",
     }
 
     def compose(self) -> ComposeResult:
@@ -50,38 +53,62 @@ class DetectionMenuScreen(Screen):
         yield Footer()
 
     def on_mount(self) -> None:
-        try: self.query_one("#btn_monitor", Button).focus()
-        except: pass
+        try:
+            self.query_one("#btn_monitor", Button).focus()
+        except Exception:
+            pass
 
     def _get_buttons(self) -> list[Button]:
         return [w for w in self.query(".detect-btn") if isinstance(w, Button)]
 
     def action_focus_next(self) -> None:
         btns = self._get_buttons()
-        if not btns: return
+        if not btns:
+            return
         for i, b in enumerate(btns):
-            if b.has_focus: btns[(i+1)%len(btns)].focus(); return
+            if b.has_focus:
+                btns[(i + 1) % len(btns)].focus()
+                return
         btns[0].focus()
 
     def action_focus_prev(self) -> None:
         btns = self._get_buttons()
-        if not btns: return
+        if not btns:
+            return
         for i, b in enumerate(btns):
-            if b.has_focus: btns[(i-1)%len(btns)].focus(); return
+            if b.has_focus:
+                btns[(i - 1) % len(btns)].focus()
+                return
         btns[-1].focus()
 
     def action_activate(self) -> None:
-        if self.focused and isinstance(self.focused, Button): self.focused.press()
+        if self.focused and isinstance(self.focused, Button):
+            self.focused.press()
 
-    def _start(self, m: str) -> None: self.app.action_show_detection_live({"detect_type": m})
+    def _start(self, m: str) -> None:
+        self.app.action_show_detection_live({"detect_type": m})
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         btn = event.button.id
-        if btn == "btn_back": self.app.pop_screen()
-        elif btn in self.DETECT_MAP: self._start(self.DETECT_MAP[btn])
+        if btn == "btn_back":
+            self.app.pop_screen()
+        elif btn in self.DETECT_MAP:
+            self._start(self.DETECT_MAP[btn])
 
-    def action_back(self) -> None: self.app.pop_screen()
-    def action_monitor(self) -> None: self._start("monitor")
-    def action_anomaly(self) -> None: self._start("anomaly")
-    def action_entropy(self) -> None: self._start("entropy")
-    def action_fingerprint(self) -> None: self._start("fingerprint")
-    def action_alert(self) -> None: self._start("alert")
+    def action_back(self) -> None:
+        self.app.pop_screen()
+
+    def action_monitor(self) -> None:
+        self._start("monitor")
+
+    def action_anomaly(self) -> None:
+        self._start("anomaly")
+
+    def action_entropy(self) -> None:
+        self._start("entropy")
+
+    def action_fingerprint(self) -> None:
+        self._start("fingerprint")
+
+    def action_alert(self) -> None:
+        self._start("alert")

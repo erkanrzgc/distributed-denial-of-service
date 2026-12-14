@@ -13,5 +13,4 @@ class BaseDetector(BaseModule, ABC):
             registry.register_detection(cls)
 
     @abstractmethod
-    async def run(self, **kwargs: Any) -> None:
-        ...
+    async def run(self, **kwargs: Any) -> None: ...

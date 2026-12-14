@@ -1,16 +1,17 @@
 import asyncio
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any, Callable, Optional
+from enum import StrEnum
+from typing import Any
 
 import structlog
 
 logger = structlog.get_logger(__name__)
 
 
-class SessionStatus(str, Enum):
+class SessionStatus(StrEnum):
     IDLE = "idle"
     RUNNING = "running"
     PAUSED = "paused"
@@ -67,12 +68,18 @@ class Session:
     status: SessionStatus = SessionStatus.IDLE
     stats: SessionStats = field(default_factory=SessionStats)
     config: dict[str, Any] = field(default_factory=dict)
-    start_time: Optional[float] = None
-    end_time: Optional[float] = None
-    error_message: Optional[str] = None
+    start_time: float | None = None
+    end_time: float | None = None
+    error_message: str | None = None
     _stop_event: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     _pause_event: asyncio.Event = field(default_factory=lambda: asyncio.Event(), repr=False)
-    _on_stats_update: Optional[Callable] = field(default=None, repr=False)
+    _on_stats_update: Callable | None = field(default=None, repr=False)
+    _latency_hist: Any | None = field(default=None, repr=False)
+    _status_codes: dict[int, int] = field(default_factory=dict, repr=False)
+    _error_types: dict[str, int] = field(default_factory=dict, repr=False)
+    _rate_samples: list[Any] = field(default_factory=list, repr=False)
+    _ramp_samples: list[Any] = field(default_factory=list, repr=False)
+    _connection_durations: list[float] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
         self._pause_event.set()
@@ -132,9 +139,7 @@ class Session:
             if hasattr(self.stats, key):
                 setattr(self.stats, key, value)
         if self.stats.packets_sent > 0:
-            self.stats.success_rate = (
-                (self.stats.packets_sent - self.stats.errors) / self.stats.packets_sent * 100
-            )
+            self.stats.success_rate = (self.stats.packets_sent - self.stats.errors) / self.stats.packets_sent * 100
         elapsed = self.duration
         if elapsed > 0:
             self.stats.bandwidth_mbps = (self.stats.bytes_sent * 8) / elapsed / 1_000_000
@@ -181,7 +186,7 @@ class Session:
 class SessionManager:
     def __init__(self) -> None:
         self.sessions: dict[str, Session] = {}
-        self.current_session: Optional[Session] = None
+        self.current_session: Session | None = None
 
     def create_session(self, module: str, target: str, mode: str = "attack", **config: Any) -> Session:
         session = Session(module=module, target=target, mode=mode, config=config)
@@ -189,10 +194,10 @@ class SessionManager:
         self.current_session = session
         return session
 
-    def get_session(self, session_id: str) -> Optional[Session]:
+    def get_session(self, session_id: str) -> Session | None:
         return self.sessions.get(session_id)
 
-    def get_current(self) -> Optional[Session]:
+    def get_current(self) -> Session | None:
         return self.current_session
 
     def list_sessions(self) -> list[dict[str, Any]]:
@@ -205,7 +210,8 @@ class SessionManager:
 
     def cleanup_completed(self) -> int:
         to_remove = [
-            sid for sid, s in self.sessions.items()
+            sid
+            for sid, s in self.sessions.items()
             if s.status in (SessionStatus.COMPLETED, SessionStatus.FAILED, SessionStatus.CANCELLED)
         ]
         for sid in to_remove:

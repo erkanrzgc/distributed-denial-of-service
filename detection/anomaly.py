@@ -2,12 +2,12 @@ import asyncio
 import time
 from collections import deque
 from statistics import mean, stdev
-from typing import Any, Optional
+from typing import Any
 
 import structlog
 
-from detection.base import BaseDetector
 from core.events import EventType, event_bus
+from detection.base import BaseDetector
 
 logger = structlog.get_logger(__name__)
 
@@ -70,7 +70,7 @@ class AnomalyDetector(BaseDetector):
             self._recent_metrics.append(sample)
             self._detect_anomalies(sample)
 
-    def _on_traffic_sample(self, metrics: Optional[dict[str, Any]] = None, **data: Any) -> None:
+    def _on_traffic_sample(self, metrics: dict[str, Any] | None = None, **data: Any) -> None:
         metrics = metrics or data
         self.feed_data(
             int(metrics.get("packets_per_sec", 0)),
@@ -118,13 +118,15 @@ class AnomalyDetector(BaseDetector):
                 z_score = 0
 
             if abs(z_score) > self._anomaly_threshold:
-                anomalies.append({
-                    "metric": metric,
-                    "value": current,
-                    "baseline_mean": round(mean, 1),
-                    "z_score": round(z_score, 2),
-                    "severity": "high" if abs(z_score) > 4 else "medium",
-                })
+                anomalies.append(
+                    {
+                        "metric": metric,
+                        "value": current,
+                        "baseline_mean": round(mean, 1),
+                        "z_score": round(z_score, 2),
+                        "severity": "high" if abs(z_score) > 4 else "medium",
+                    }
+                )
 
         if anomalies:
             self._anomaly_count += 1
@@ -139,9 +141,14 @@ class AnomalyDetector(BaseDetector):
             )
             logger.warning("anomaly_detected", count=len(anomalies), metrics=[a["metric"] for a in anomalies])
             bus = self.event_bus or event_bus
-            bus.publish_sync(EventType.DETECT_ANOMALY, event="anomaly",
-                             run_id=self.session.session_id, detected_at=time.time(),
-                             count=len(anomalies), metrics=[a["metric"] for a in anomalies])
+            bus.publish_sync(
+                EventType.DETECT_ANOMALY,
+                event="anomaly",
+                run_id=self.session.session_id,
+                detected_at=time.time(),
+                count=len(anomalies),
+                metrics=[a["metric"] for a in anomalies],
+            )
 
     def get_alerts(self, limit: int = 20) -> list[dict]:
         return list(self._alerts)[-limit:]

@@ -6,7 +6,7 @@ import ssl
 import string
 import time
 from collections import defaultdict
-from typing import Any, Optional
+from typing import Any
 
 import aiohttp
 
@@ -23,16 +23,16 @@ class Layer7Attack(BaseAttacker):
 
     async def run(
         self,
-        target: str,
+        target: str = "",
         concurrent: int = 20,
         rate: int = 20,
-        routes: Optional[list[str]] = None,
+        routes: list[str] | None = None,
         do_post: bool = True,
         random_params: bool = True,
         max_requests: int = 0,
         verify_tls: bool = True,
         request_timeout: float = 30,
-        headers: Optional[dict[str, str]] = None,
+        headers: dict[str, str] | None = None,
         run_id: str = "",
         **kwargs: Any,
     ) -> None:
@@ -97,7 +97,7 @@ class Layer7Attack(BaseAttacker):
                         self.session.stats.bytes_received += len(content)
                         self.session.stats.bytes_sent += len(url) + 128
                         self.session.stats.passed_count += 1
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     self.session.stats.errors += 1
                     errors["timeout"] += 1
                 except aiohttp.ClientError as exc:

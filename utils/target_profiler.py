@@ -1,7 +1,7 @@
 import asyncio
 import ssl
 import time
-from typing import Any, Optional
+from typing import Any
 
 import aiohttp
 import structlog
@@ -10,7 +10,7 @@ logger = structlog.get_logger(__name__)
 
 COMMON_PORTS = [21, 22, 25, 53, 80, 110, 143, 443, 465, 587, 993, 995, 1433, 3306, 3389, 5432, 6379, 8080, 8443, 9090]
 
-TECH_SIGNATURES = {
+TECH_SIGNATURES: dict[str, dict[str, str | None]] = {
     "Cloudflare": {"Server": "cloudflare", "cf-ray": None},
     "nginx": {"Server": "nginx"},
     "Apache": {"Server": "Apache/"},
@@ -29,7 +29,7 @@ TECH_SIGNATURES = {
     "AWS WAF": {"x-amzn-RequestId": None},
 }
 
-WAF_SIGNATURES = {
+WAF_SIGNATURES: dict[str, dict[str, str | None]] = {
     "Cloudflare WAF": {"cf-chl-bypass": None, "__cfruid": None, "cf_clearance": None},
     "AWS WAF": {"x-amzn-waf": None},
     "Akamai": {"X-Akamai-Request-ID": None},
@@ -58,7 +58,7 @@ class TargetProfile:
         self.headers: dict[str, str] = {}
         self.cookies: dict[str, str] = {}
         self.tls_version: str = ""
-        self.suggested_attacks: list[dict] = []
+        self.suggested_attacks: list[dict[str, Any]] = []
         self.rate_limited: bool = False
         self.errors: list[str] = []
 
@@ -91,6 +91,7 @@ async def scan_target(url: str, scan_ports: bool = True, timeout: float = 10.0) 
         url = f"https://{url}"
 
     import urllib.parse
+
     parsed = urllib.parse.urlparse(url)
     profile.host = parsed.hostname or url
     profile.port = parsed.port or (443 if parsed.scheme == "https" else 80)
@@ -110,20 +111,26 @@ async def scan_target(url: str, scan_ports: bool = True, timeout: float = 10.0) 
                 profile.response_time = time.monotonic() - t_start
                 profile.status_code = resp.status
                 profile.headers = dict(resp.headers)
-                profile.ip = resp.connection.transport.get_extra_info("peername")[0] if resp.connection else ""
+                transport = resp.connection.transport if resp.connection else None
+                peer = transport.get_extra_info("peername") if transport else None
+                profile.ip = str(peer[0]) if peer else ""
 
-                for key, vals in resp.headers.items():
-                    if isinstance(vals, str):
-                        vals = [vals]
-                    for val in vals if isinstance(vals, (list, tuple)) else [vals]:
+                for key in resp.headers:
+                    for val in resp.headers.getall(key, []):
                         for tech, sigs in TECH_SIGNATURES.items():
-                            if key.lower() in sigs and (sigs[key.lower()] is None or str(sigs[key.lower()]).lower() in str(val).lower()):
-                                if tech not in profile.tech_stack:
-                                    profile.tech_stack.append(tech)
+                            if (
+                                key.lower() in sigs
+                                and (sigs[key.lower()] is None or str(sigs[key.lower()]).lower() in str(val).lower())
+                                and tech not in profile.tech_stack
+                            ):
+                                profile.tech_stack.append(tech)
                         for waf, sigs in WAF_SIGNATURES.items():
-                            if key.lower() in sigs and (sigs[key.lower()] is None or str(sigs[key.lower()]).lower() in str(val).lower()):
-                                if waf not in profile.waf:
-                                    profile.waf.append(waf)
+                            if (
+                                key.lower() in sigs
+                                and (sigs[key.lower()] is None or str(sigs[key.lower()]).lower() in str(val).lower())
+                                and waf not in profile.waf
+                            ):
+                                profile.waf.append(waf)
 
                 profile.server = resp.headers.get("Server", resp.headers.get("server", ""))
                 profile.powered_by = resp.headers.get("X-Powered-By", resp.headers.get("x-powered-by", ""))
@@ -138,7 +145,7 @@ async def scan_target(url: str, scan_ports: bool = True, timeout: float = 10.0) 
                             profile.rate_limited = True
 
                 await resp.read()
-        except asyncio.TimeoutError:
+        except TimeoutError:
             profile.errors.append("timeout")
             profile.status_code = 0
         except aiohttp.ClientConnectorError as e:
@@ -165,13 +172,16 @@ def _detect_tls(profile: TargetProfile) -> None:
         return
     try:
         import socket
+
         ctx = ssl.create_default_context()
-        with socket.create_connection((profile.host, profile.port), timeout=5) as sock:
-            with ctx.wrap_socket(sock, server_hostname=profile.host) as ssock:
-                profile.tls_version = ssock.version() or "unknown"
-                cert = ssock.getpeercert()
-                if cert:
-                    profile.errors.append(f"tls_ok: {profile.tls_version}")
+        with (
+            socket.create_connection((profile.host, profile.port), timeout=5) as sock,
+            ctx.wrap_socket(sock, server_hostname=profile.host) as ssock,
+        ):
+            profile.tls_version = ssock.version() or "unknown"
+            cert = ssock.getpeercert()
+            if cert:
+                profile.errors.append(f"tls_ok: {profile.tls_version}")
     except Exception as e:
         profile.errors.append(f"tls_error: {e}")
 
@@ -209,64 +219,80 @@ async def _check_rate_limit(url: str, session: aiohttp.ClientSession) -> bool:
 
 
 def _generate_suggestions(profile: TargetProfile) -> None:
-    suggestions = []
+    suggestions: list[dict[str, Any]] = []
 
     if 80 in profile.open_ports or profile.port == 80:
-        suggestions.append({
-            "attack": "slowloris",
-            "reason": "HTTP open — Slowloris eats connections",
-            "priority": "high",
-            "config": {"port": 80, "connections": 200},
-        })
-        suggestions.append({
-            "attack": "http_flood",
-            "reason": "HTTP server — flood it",
-            "priority": "high",
-            "config": {"port": 80, "rate": 1000, "method": "GET"},
-        })
+        suggestions.append(
+            {
+                "attack": "slowloris",
+                "reason": "HTTP open — Slowloris eats connections",
+                "priority": "high",
+                "config": {"port": 80, "connections": 200},
+            }
+        )
+        suggestions.append(
+            {
+                "attack": "http_flood",
+                "reason": "HTTP server — flood it",
+                "priority": "high",
+                "config": {"port": 80, "rate": 1000, "method": "GET"},
+            }
+        )
 
     if 443 in profile.open_ports or profile.is_https:
-        suggestions.append({
-            "attack": "http_flood",
-            "reason": "HTTPS open — high-rate flood",
-            "priority": "high",
-            "config": {"port": 443, "rate": 500, "method": "GET"},
-        })
-        suggestions.append({
-            "attack": "slow_read",
-            "reason": "HTTPS — slow read drains threads",
-            "priority": "medium",
-            "config": {"port": 443, "connections": 100, "read_delay": 5.0},
-        })
+        suggestions.append(
+            {
+                "attack": "http_flood",
+                "reason": "HTTPS open — high-rate flood",
+                "priority": "high",
+                "config": {"port": 443, "rate": 500, "method": "GET"},
+            }
+        )
+        suggestions.append(
+            {
+                "attack": "slow_read",
+                "reason": "HTTPS — slow read drains threads",
+                "priority": "medium",
+                "config": {"port": 443, "connections": 100, "read_delay": 5.0},
+            }
+        )
 
     if profile.status_code == 200:
-        suggestions.append({
-            "attack": "layer7",
-            "reason": "App alive — layer7 bypass",
-            "priority": "medium",
-            "config": {"rate": 50, "concurrent": 100},
-        })
+        suggestions.append(
+            {
+                "attack": "layer7",
+                "reason": "App alive — layer7 bypass",
+                "priority": "medium",
+                "config": {"rate": 50, "concurrent": 100},
+            }
+        )
 
     if not profile.waf:
-        suggestions.append({
-            "attack": "syn_flood",
-            "reason": "no WAF — SYN flood the stack",
-            "priority": "high",
-            "config": {"port": profile.port, "rate": 10000, "spoof": True},
-        })
-        suggestions.append({
-            "attack": "udp_flood",
-            "reason": "no WAF — UDP eats bandwidth",
-            "priority": "medium",
-            "config": {"port": 53, "rate": 5000, "packet_size": 512},
-        })
+        suggestions.append(
+            {
+                "attack": "syn_flood",
+                "reason": "no WAF — SYN flood the stack",
+                "priority": "high",
+                "config": {"port": profile.port, "rate": 10000, "spoof": True},
+            }
+        )
+        suggestions.append(
+            {
+                "attack": "udp_flood",
+                "reason": "no WAF — UDP eats bandwidth",
+                "priority": "medium",
+                "config": {"port": 53, "rate": 5000, "packet_size": 512},
+            }
+        )
     else:
-        suggestions.append({
-            "attack": "http_flood",
-            "reason": f"WAF: {', '.join(profile.waf)} — rotate UA",
-            "priority": "high",
-            "config": {"port": profile.port, "rate": 500, "method": "GET"},
-        })
+        suggestions.append(
+            {
+                "attack": "http_flood",
+                "reason": f"WAF: {', '.join(profile.waf)} — rotate UA",
+                "priority": "high",
+                "config": {"port": profile.port, "rate": 500, "method": "GET"},
+            }
+        )
 
     if "nginx" in profile.tech_stack or "Apache" in profile.tech_stack:
         for s in suggestions:
@@ -275,13 +301,15 @@ def _generate_suggestions(profile: TargetProfile) -> None:
                 s["reason"] += " (threaded)"
 
     if profile.server and "cloudflare" in profile.server.lower():
-        suggestions.append({
-            "attack": "http_flood",
-            "reason": "Cloudflare — high conn + random UA",
-            "priority": "high",
-            "config": {"port": profile.port, "rate": 2000, "method": "GET"},
-        })
+        suggestions.append(
+            {
+                "attack": "http_flood",
+                "reason": "Cloudflare — high conn + random UA",
+                "priority": "high",
+                "config": {"port": profile.port, "rate": 2000, "method": "GET"},
+            }
+        )
 
-    profile.suggested_attacks = sorted(suggestions, key=lambda x: (
-        0 if x["priority"] == "high" else (1 if x["priority"] == "medium" else 2)
-    ))
+    profile.suggested_attacks = sorted(
+        suggestions, key=lambda x: 0 if x["priority"] == "high" else (1 if x["priority"] == "medium" else 2)
+    )

@@ -1,5 +1,6 @@
 import asyncio
 import time
+from typing import Any, cast
 
 import aiohttp
 import pytest
@@ -26,12 +27,22 @@ from observer.server import create_app
 from utils.packet import PacketCrafter
 
 
+def _craft_icmp_recorder(sources: list[str | None]):
+    def craft(source: str | None, target: str, payload_size: int = 0) -> bytes:
+        sources.append(source)
+        return b"packet"
+
+    return craft
+
+
 async def _start_app(app: web.Application) -> tuple[web.AppRunner, str]:
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
-    port = site._server.sockets[0].getsockname()[1]
+    server = cast(Any, site._server)
+    assert server is not None and server.sockets
+    port = server.sockets[0].getsockname()[1]
     return runner, f"http://127.0.0.1:{port}"
 
 
@@ -50,9 +61,7 @@ targets:
 """
     )
     registry = TargetRegistry.load(manifest)
-    result = registry.validate(
-        "local", profile="lab", vector="http_flood", resolver=lambda _: ["10.20.1.8"]
-    )
+    result = registry.validate("local", profile="lab", vector="http_flood", resolver=lambda _: ["10.20.1.8"])
     assert result.valid
     assert registry.get("local").limits.max_rps == 20
 
@@ -184,9 +193,7 @@ async def test_http_request_limit_is_exact_and_rate_is_global():
     module = HTTPFloodAttack(session, None)
     started = time.monotonic()
     try:
-        await asyncio.wait_for(
-            module.start(target=url, rate=20, concurrent=8, max_requests=8), timeout=3
-        )
+        await asyncio.wait_for(module.start(target=url, rate=20, concurrent=8, max_requests=8), timeout=3)
     finally:
         await server.cleanup()
     elapsed = time.monotonic() - started
@@ -198,25 +205,23 @@ async def test_http_request_limit_is_exact_and_rate_is_global():
 
 @pytest.mark.asyncio
 async def test_icmp_source_is_not_spoofed_by_default(monkeypatch):
-    sources = []
+    sources: list[str | None] = []
     monkeypatch.setattr(PacketCrafter, "PACKET_AVAILABLE", True)
     monkeypatch.setattr(
         PacketCrafter,
         "craft_icmp",
-        staticmethod(lambda source, target, payload_size=0: sources.append(source) or b"packet"),
+        staticmethod(_craft_icmp_recorder(sources)),
     )
     monkeypatch.setattr(PacketCrafter, "send_raw", staticmethod(lambda packet: True))
     session = Session(module="icmp_flood", target="127.0.0.1")
-    await ICMPFloodAttack(session, None).start(
-        target="127.0.0.1", rate=100, threads=1, max_packets=1
-    )
+    await ICMPFloodAttack(session, None).start(target="127.0.0.1", rate=100, threads=1, max_packets=1)
     assert sources == [None]
     assert session.stats.packets_local_sent == 1
 
 
 @pytest.mark.asyncio
 async def test_slowloris_sends_an_incomplete_header_stream():
-    captured = asyncio.Future()
+    captured: asyncio.Future[bytes] = asyncio.Future()
 
     async def receive(reader, writer):
         data = await reader.read(4096)
@@ -293,7 +298,8 @@ async def test_scenario_runner_persists_end_to_end_http_result(tmp_path):
     assert result["status"] == "passed"
     assert result["metrics"]["requests_attempted"] == 10
     assert labelled == 10
-    assert store.get_run(result["run_id"])["pass"] is True
+    stored = store.get_run(result["run_id"])
+    assert stored is not None and stored["pass"] is True
 
 
 def test_detection_pipeline_uses_live_samples_and_emits_event():
@@ -302,13 +308,9 @@ def test_detection_pipeline_uses_live_samples_and_emits_event():
     bus.subscribe(EventType.DETECT_ANOMALY, lambda **data: events.append(data))
     pipeline = DetectionPipeline("run-detect", bus=bus, baseline_samples=3, window_seconds=0.01)
     for _ in range(3):
-        pipeline.process(
-            {"packets_per_sec": 10, "bytes_per_sec": 1000, "connections": 2, "unique_ips": 2}
-        )
+        pipeline.process({"packets_per_sec": 10, "bytes_per_sec": 1000, "connections": 2, "unique_ips": 2})
         time.sleep(0.02)
-    result = pipeline.process(
-        {"packets_per_sec": 1000, "bytes_per_sec": 100000, "connections": 200, "unique_ips": 100}
-    )
+    result = pipeline.process({"packets_per_sec": 1000, "bytes_per_sec": 100000, "connections": 200, "unique_ips": 100})
     assert result["baseline_ready"]
     assert result["anomalies"]
     assert events and events[0]["run_id"] == "run-detect"

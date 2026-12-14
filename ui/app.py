@@ -1,18 +1,15 @@
 from textual.app import App
-from textual.screen import Screen
 
-from ui.screens.main_menu import MainMenuScreen
+from ui.screens.attack_live import AttackLiveScreen
 from ui.screens.attack_menu import AttackMenuScreen
 from ui.screens.attack_wizard import AttackWizardScreen
-from ui.screens.attack_live import AttackLiveScreen
-from ui.screens.defense_menu import DefenseMenuScreen
 from ui.screens.defense_live import DefenseLiveScreen
-from ui.screens.detection_menu import DetectionMenuScreen
+from ui.screens.defense_menu import DefenseMenuScreen
 from ui.screens.detection_live import DetectionLiveScreen
+from ui.screens.detection_menu import DetectionMenuScreen
+from ui.screens.main_menu import MainMenuScreen
 from ui.screens.report_viewer import ReportsScreen
 from ui.screens.settings import SettingsScreen
-
-from core.config import get_config
 
 
 class DDoSToolkitApp(App):
@@ -25,7 +22,6 @@ class DDoSToolkitApp(App):
     """
 
     def on_mount(self) -> None:
-        config = get_config()
         self.title = "DDoS Toolkit"
         self.sub_title = "Attack \u2022 Defense \u2022 Detection"
         self.push_screen(MainMenuScreen())

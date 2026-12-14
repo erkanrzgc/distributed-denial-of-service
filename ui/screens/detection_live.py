@@ -1,13 +1,15 @@
 import asyncio
+from pathlib import Path
 
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal
 from textual.reactive import reactive
 from textual.screen import Screen
+from textual.timer import Timer
 from textual.widgets import Button, Footer, Header, Label, Static
 
-from core.engine import session_manager, registry
-from utils.log_writer import create_log, append_log, write_session_summary
+from core.engine import registry, session_manager
+from utils.log_writer import append_log, create_log, write_session_summary
 
 
 class DetectionLiveScreen(Screen):
@@ -55,8 +57,8 @@ class DetectionLiveScreen(Screen):
     def __init__(self, config: dict, **kwargs):
         super().__init__(**kwargs)
         self.config = config
-        self._stat_timer = None
-        self._log_file = None
+        self._stat_timer: Timer | None = None
+        self._log_file: Path | None = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -97,8 +99,7 @@ class DetectionLiveScreen(Screen):
     def on_mount(self) -> None:
         self._stat_timer = self.set_interval(0.5, self._update_stats)
         self._start_detection()
-        self._log_file = create_log("monitor", "detection",
-                                     self.config.get("detect_type", "detection"))
+        self._log_file = create_log("monitor", "detection", self.config.get("detect_type", "detection"))
 
     def on_unmount(self) -> None:
         if self._stat_timer:
@@ -133,7 +134,7 @@ class DetectionLiveScreen(Screen):
         self.stats_rate = f"{stats.packets_sent:,}"
         self.stats_anomalies = f"{getattr(stats, 'rate_hits', 0):,}"
         self.stats_connections = f"{getattr(stats, 'errors', 0):,}"
-        self.stats_unique = f"0"
+        self.stats_unique = "0"
         self.stats_duration = f"{session.duration:.1f}s"
 
         try:
@@ -147,8 +148,7 @@ class DetectionLiveScreen(Screen):
             pass
 
         if self._log_file and stats.packets_sent % 100 == 0:
-            append_log(self._log_file,
-                        f"pkts={stats.packets_sent} anomalies={getattr(stats, 'rate_hits', 0)}")
+            append_log(self._log_file, f"pkts={stats.packets_sent} anomalies={getattr(stats, 'rate_hits', 0)}")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn_stop":

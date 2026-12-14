@@ -1,12 +1,12 @@
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 LOG_DIR = Path("logs")
 
 
 def create_log(target: str, mode: str, module_name: str) -> Path:
     import urllib.parse
+
     parsed = urllib.parse.urlparse(target) if "://" in target else type("P", (), {"hostname": target})()
     host = getattr(parsed, "hostname", None) or target
     clean = host.replace("/", "_").replace("\\", "_").replace(":", "_")[:64]

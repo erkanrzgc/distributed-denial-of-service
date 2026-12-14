@@ -9,7 +9,8 @@ from core.rate_controller import GlobalRateController
 from utils.packet import PacketCrafter
 
 try:
-    from scapy.all import IP, UDP, Raw, DNS, DNSQR
+    from scapy.all import DNS, DNSQR, IP, UDP, Raw
+
     SCAPY_AVAILABLE = True
 except ImportError:
     SCAPY_AVAILABLE = False
@@ -32,8 +33,8 @@ class AmplificationAttack(BaseAttacker):
 
     async def run(
         self,
-        target: str,
-        reflector_ip: str,
+        target: str = "",
+        reflector_ip: str = "",
         reflector_port: int = 53,
         service: str = "dns",
         rate: int = 100,

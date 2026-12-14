@@ -6,7 +6,6 @@ from collections import defaultdict
 import aiohttp
 from aiohttp import web
 
-
 COUNTS: dict[str, int] = defaultdict(int)
 OBSERVER = "http://observer:9080"
 
@@ -21,7 +20,7 @@ async def notify(run_id: str) -> None:
                 json={"kind": "packet", "protocol": "tcp", "count": 1},
                 timeout=aiohttp.ClientTimeout(total=0.5),
             )
-    except (aiohttp.ClientError, asyncio.TimeoutError):
+    except (TimeoutError, aiohttp.ClientError):
         pass
 
 

@@ -3,7 +3,6 @@ import hmac
 import secrets
 import time
 from dataclasses import dataclass
-from typing import Optional
 
 import structlog
 
@@ -37,7 +36,7 @@ class ProofOfWorkChallenge:
         }
 
 
-def solve_pow(challenge: ProofOfWorkChallenge) -> Optional[str]:
+def solve_pow(challenge: ProofOfWorkChallenge) -> str | None:
     target = "0" * challenge.difficulty
     nonce = 0
     max_iterations = 1000000

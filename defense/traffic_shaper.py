@@ -18,7 +18,7 @@ class TrafficShaper(BaseDefender):
         super().__init__(*args, **kwargs)
         self._traffic_history: deque[tuple[float, int]] = deque(maxlen=300)
         self._per_ip_stats: dict[str, dict] = {}
-        self._stats = {"total_bytes": 0, "peak_rps": 0, "peak_bps": 0}
+        self._stats: dict[str, float] = {"total_bytes": 0, "peak_rps": 0, "peak_bps": 0}
         self._window_size = 60
         self._burst_threshold = 5000
 

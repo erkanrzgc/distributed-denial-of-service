@@ -3,8 +3,9 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any
 from urllib.parse import urlparse
 
 import aiohttp
@@ -15,7 +16,6 @@ from core.report_store import ReportStore
 from core.session import Session, SessionStatus
 from core.targets import Target, TargetLimits, TargetRegistry
 from observer.client import ObserverClient, ObserverError
-
 
 HTTP_SCENARIOS = {"http", "http_flood", "http-flood", "layer7"}
 SLOW_SCENARIOS = {"slowloris", "slow_read", "slow-read"}
@@ -77,7 +77,7 @@ class SafetyGate:
         params: dict[str, Any],
         *,
         observer_ready: bool,
-        approval: Optional[str],
+        approval: str | None,
         approval_checked: bool = False,
     ) -> SafetyAssessment:
         vector = normalize_scenario(scenario)
@@ -118,10 +118,13 @@ class SafetyGate:
             checks["observer"] = False
             errors.append(f"{profile} run requires a reachable observer")
 
-        if real_profile and not approval_checked:
-            if not approval or not self.store.consume_approval(approval, target.id, profile):
-                checks["approval"] = False
-                errors.append("a valid unused approval token is required")
+        if (
+            real_profile
+            and not approval_checked
+            and (not approval or not self.store.consume_approval(approval, target.id, profile))
+        ):
+            checks["approval"] = False
+            errors.append("a valid unused approval token is required")
 
         active = vector in SLOW_SCENARIOS or vector in L3_L4_SCENARIOS
         if real_profile and active and not target.in_maintenance():
@@ -132,9 +135,7 @@ class SafetyGate:
             low_impact = min(10, target.limits.max_rps)
             if float(params.get("rate", 1)) > low_impact and not target.in_maintenance():
                 checks["maintenance"] = False
-                errors.append(
-                    f"production HTTP outside maintenance is limited to {low_impact} RPS"
-                )
+                errors.append(f"production HTTP outside maintenance is limited to {low_impact} RPS")
 
         if vector == "amplification" or bool(params.get("spoof")):
             reflector = params.get("reflector_ip") or params.get("reflector")
@@ -149,7 +150,7 @@ class ScenarioRunner:
     def __init__(
         self,
         targets: TargetRegistry,
-        store: Optional[ReportStore] = None,
+        store: ReportStore | None = None,
         observer_factory: Callable[[Any], ObserverClient] = ObserverClient,
     ) -> None:
         self.targets = targets
@@ -163,9 +164,9 @@ class ScenarioRunner:
         scenario: str,
         target_id: str,
         profile: str,
-        params: Optional[dict[str, Any]] = None,
+        params: dict[str, Any] | None = None,
         *,
-        approval: Optional[str] = None,
+        approval: str | None = None,
         approval_checked: bool = False,
     ) -> dict[str, Any]:
         params = dict(params or {})
@@ -192,7 +193,7 @@ class ScenarioRunner:
         }
         self.store.save_run(result)
 
-        observer: Optional[ObserverClient] = None
+        observer: ObserverClient | None = None
         observer_ready = False
         if target.observer:
             try:
@@ -252,7 +253,9 @@ class ScenarioRunner:
             return result
 
         endpoint = target.endpoint_for(profile)
-        session = Session(session_id=run_id, module=module_name or vector, target=endpoint, mode="scenario", config=params)
+        session = Session(
+            session_id=run_id, module=module_name or vector, target=endpoint, mode="scenario", config=params
+        )
         module = module_class(session=session, event_bus=event_bus)
         module_params = {key: value for key, value in params.items() if key != "duration"}
         module_params["target"] = endpoint
@@ -270,7 +273,7 @@ class ScenarioRunner:
         self.store.save_run(result)
         started = time.monotonic()
         task = asyncio.create_task(module.start(**module_params))
-        abort_reason: Optional[str] = None
+        abort_reason: str | None = None
         health_failures = 0
         next_health = started + target.health.interval
         observer_metrics: dict[str, Any] = {}
@@ -291,17 +294,13 @@ class ScenarioRunner:
                     error_rate = (session.stats.errors / attempts) * 100
                     if error_rate > target.limits.error_budget_percent:
                         abort_reason = (
-                            f"error budget exceeded: {error_rate:.2f}% > "
-                            f"{target.limits.error_budget_percent:.2f}%"
+                            f"error budget exceeded: {error_rate:.2f}% > {target.limits.error_budget_percent:.2f}%"
                         )
                         session.stop()
                         break
                 histogram = getattr(session, "_latency_hist", None)
                 if histogram and histogram.count >= 10 and histogram.pct(95) > target.limits.max_p95_ms:
-                    abort_reason = (
-                        f"p95 limit exceeded: {histogram.pct(95):.1f}ms > "
-                        f"{target.limits.max_p95_ms:.1f}ms"
-                    )
+                    abort_reason = f"p95 limit exceeded: {histogram.pct(95):.1f}ms > {target.limits.max_p95_ms:.1f}ms"
                     session.stop()
                     break
 
@@ -330,7 +329,7 @@ class ScenarioRunner:
                 session.stop()
                 try:
                     await asyncio.wait_for(task, timeout=2)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
             if observer:
@@ -359,7 +358,7 @@ class ScenarioRunner:
         target_id: str,
         profile: str,
         *,
-        approval: Optional[str] = None,
+        approval: str | None = None,
     ) -> dict[str, Any]:
         target = self.targets.get(target_id)
         preapproved = profile == "lab"
@@ -395,7 +394,7 @@ class ScenarioRunner:
         name: str,
         mode: str,
         target: str,
-        params: Optional[dict[str, Any]] = None,
+        params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run a non-traffic legacy defense/detection service with common persistence."""
         run_id = uuid.uuid4().hex[:12]
@@ -428,7 +427,7 @@ class ScenarioRunner:
         self,
         result: dict[str, Any],
         target: Target,
-        observer: Optional[ObserverClient],
+        observer: ObserverClient | None,
         duration: float,
     ) -> dict[str, Any]:
         started = time.monotonic()
@@ -457,21 +456,21 @@ class ScenarioRunner:
         started = time.monotonic()
         try:
             timeout = aiohttp.ClientTimeout(total=target.health.timeout)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(endpoint, allow_redirects=False) as response:
-                    await response.read()
-                    return {
-                        "ok": response.status in target.health.expected_statuses,
-                        "status": response.status,
-                        "latency_ms": (time.monotonic() - started) * 1000,
-                    }
-        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            async with (
+                aiohttp.ClientSession(timeout=timeout) as session,
+                session.get(endpoint, allow_redirects=False) as response,
+            ):
+                await response.read()
+                return {
+                    "ok": response.status in target.health.expected_statuses,
+                    "status": response.status,
+                    "latency_ms": (time.monotonic() - started) * 1000,
+                }
+        except (TimeoutError, aiohttp.ClientError) as exc:
             return {"ok": False, "error": type(exc).__name__}
 
     @staticmethod
-    def _metrics(
-        session: Session, duration: float, observer_metrics: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _metrics(session: Session, duration: float, observer_metrics: dict[str, Any]) -> dict[str, Any]:
         attempts = max(getattr(session.stats, "requests_attempted", 0), session.stats.packets_sent)
         errors = session.stats.errors
         histogram = getattr(session, "_latency_hist", None)
@@ -550,7 +549,7 @@ def normalize_scenario(name: str) -> str:
     return name.strip().lower().replace(" ", "_")
 
 
-def _time_to_detect(metrics: dict[str, Any]) -> Optional[float]:
+def _time_to_detect(metrics: dict[str, Any]) -> float | None:
     started = metrics.get("started_at")
     events = metrics.get("detection_events") or []
     if not started or not events:
@@ -565,7 +564,7 @@ def _safe_settings(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def _suite_defaults(scenario: str, limits: TargetLimits) -> dict[str, Any]:
-    base = {
+    base: dict[str, Any] = {
         "duration": min(5.0, limits.max_duration),
         "rate": min(10, limits.max_rps),
         "concurrent": min(5, limits.max_concurrency),

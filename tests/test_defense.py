@@ -1,9 +1,7 @@
-import pytest
-import math
-from defense.waf import WAF
+from core.session import Session
 from defense.data_guard import DataGuard
 from defense.rate_limiter import SlidingWindow, TokenBucket
-from core.session import Session
+from defense.waf import WAF
 
 
 class TestWAF:

@@ -5,18 +5,18 @@ import platform
 import shutil
 import sys
 from pathlib import Path
-from typing import Optional
 
 import click
 
 from core.config import get_config
 from core.engine import registry, session_manager
-from core.logger import setup_logger, LogLevel
+from core.logger import LogLevel, setup_logger
 from utils.reporter import reporter
 
 
-def _target_registry(path: Optional[str] = None):
+def _target_registry(path: str | None = None):
     from core.targets import TargetRegistry
+
     return TargetRegistry.load(path)
 
 
@@ -30,6 +30,7 @@ def cli(ctx: click.Context, tui: bool, log_level: str) -> None:
 
     if ctx.invoked_subcommand is None and tui:
         from ui.app import run_tui
+
         run_tui()
         return
 
@@ -48,13 +49,26 @@ def attack() -> None:
 @click.option("--duration", "-d", default="0", help="Duration: 30s, 5m, 1h, or seconds (0=unlimited)")
 @click.option("--requests", "-n", default=0, type=int, help="Stop after N requests")
 @click.option("--ramp-up", default="", help="Ramp-up: start:end:duration (e.g. 10:100:30s)")
-def http_flood_cmd(target: str, port: int, rate: int, concurrent: int, method: str, duration: str, requests: int, ramp_up: str) -> None:
+def http_flood_cmd(
+    target: str, port: int, rate: int, concurrent: int, method: str, duration: str, requests: int, ramp_up: str
+) -> None:
     from attack.http_flood import HTTPFloodAttack
+
     dur = parse_duration(duration)
     ramp = parse_ramp(ramp_up)
-    _run_attack(HTTPFloodAttack, target, port=port, rate=rate, concurrent=concurrent,
-                method=method, duration=dur, max_requests=requests,
-                ramp_start=ramp[0], ramp_end=ramp[1], ramp_duration=ramp[2])
+    _run_attack(
+        HTTPFloodAttack,
+        target,
+        port=port,
+        rate=rate,
+        concurrent=concurrent,
+        method=method,
+        duration=dur,
+        max_requests=requests,
+        ramp_start=ramp[0],
+        ramp_end=ramp[1],
+        ramp_duration=ramp[2],
+    )
 
 
 @attack.command("syn-flood")
@@ -65,6 +79,7 @@ def http_flood_cmd(target: str, port: int, rate: int, concurrent: int, method: s
 @click.option("--threads", "-n", default=10, type=int)
 def syn_flood_cmd(target: str, port: int, rate: int, spoof: bool, threads: int) -> None:
     from attack.syn_flood import SYNFloodAttack
+
     _run_attack(SYNFloodAttack, target, port=port, rate=rate, spoof=spoof, threads=threads)
 
 
@@ -76,6 +91,7 @@ def syn_flood_cmd(target: str, port: int, rate: int, spoof: bool, threads: int) 
 @click.option("--spoof/--no-spoof", default=False)
 def udp_flood_cmd(target: str, port: int, rate: int, packet_size: int, spoof: bool) -> None:
     from attack.udp_flood import UDPFloodAttack
+
     _run_attack(UDPFloodAttack, target, port=port, rate=rate, packet_size=packet_size, spoof=spoof)
 
 
@@ -86,6 +102,7 @@ def udp_flood_cmd(target: str, port: int, rate: int, packet_size: int, spoof: bo
 @click.option("--timeout", default=120, type=int)
 def slowloris_cmd(target: str, port: int, connections: int, timeout: int) -> None:
     from attack.slowloris import SlowlorisAttack
+
     _run_attack(SlowlorisAttack, target, port=port, connections=connections, timeout=timeout)
 
 
@@ -95,6 +112,7 @@ def slowloris_cmd(target: str, port: int, connections: int, timeout: int) -> Non
 @click.option("--rate", "-r", default=50, type=int)
 def layer7_cmd(target: str, concurrent: int, rate: int) -> None:
     from attack.layer7 import Layer7Attack
+
     _run_attack(Layer7Attack, target, concurrent=concurrent, rate=rate)
 
 
@@ -104,6 +122,7 @@ def layer7_cmd(target: str, concurrent: int, rate: int) -> None:
 @click.option("--packet-size", "-s", default=64, type=int)
 def icmp_flood_cmd(target: str, rate: int, packet_size: int) -> None:
     from attack.icmp_flood import ICMPFloodAttack
+
     _run_attack(ICMPFloodAttack, target, rate=rate, packet_size=packet_size)
 
 
@@ -114,8 +133,17 @@ def icmp_flood_cmd(target: str, rate: int, packet_size: int) -> None:
 @click.option("--rate", default=100, type=int)
 def amp_cmd(target: str, reflector: str, service: str, rate: int) -> None:
     from attack.amplification import AmplificationAttack
+
     svc_ports = {"dns": 53, "ntp": 123, "memcached": 11211, "ssdp": 1900}
-    _run_attack(AmplificationAttack, target, reflector_ip=reflector, reflector_port=svc_ports.get(service, 53), service=service, rate=rate, spoof_src=target)
+    _run_attack(
+        AmplificationAttack,
+        target,
+        reflector_ip=reflector,
+        reflector_port=svc_ports.get(service, 53),
+        service=service,
+        rate=rate,
+        spoof_src=target,
+    )
 
 
 @cli.group()
@@ -128,8 +156,9 @@ def defend() -> None:
 @click.option("--backend", "-b", default="http://localhost:3000")
 @click.option("--rate-limit", "-r", default=100, type=int)
 @click.option("--observer", help="Observer base URL for run-correlated decisions")
-def proxy_cmd(listen: str, backend: str, rate_limit: int, observer: Optional[str]) -> None:
+def proxy_cmd(listen: str, backend: str, rate_limit: int, observer: str | None) -> None:
     from defense.reverse_proxy import ReverseProxy
+
     _run_defense(
         ReverseProxy,
         "reverse_proxy",
@@ -145,6 +174,7 @@ def proxy_cmd(listen: str, backend: str, rate_limit: int, observer: Optional[str
 @click.option("--window", "-w", default=60, type=int)
 def rate_limit_cmd(max_rate: int, window: int) -> None:
     from defense.rate_limiter import RateLimiter
+
     _run_defense(RateLimiter, "rate_limiter", max_rate=max_rate, window_secs=window)
 
 
@@ -153,6 +183,7 @@ def rate_limit_cmd(max_rate: int, window: int) -> None:
 @click.option("--entropy", default=5.5, type=float)
 def dataguard_cmd(max_body: int, entropy: float) -> None:
     from defense.data_guard import DataGuard
+
     _run_defense(DataGuard, "data_guard", max_body_size=max_body, entropy_threshold=entropy)
 
 
@@ -169,13 +200,25 @@ def stress() -> None:
 @click.option("--ramp-up", default="", help="Ramp: start:end:duration (10:100:30s)")
 @click.option("--rate", "-r", default=100, type=int, help="Requests per second")
 @click.option("--method", "-m", default="GET", type=click.Choice(["GET", "POST", "PUT", "PATCH", "DELETE"]))
-def stress_http(target: str, concurrent: int, duration: str, requests: int, ramp_up: str, rate: int, method: str) -> None:
+def stress_http(
+    target: str, concurrent: int, duration: str, requests: int, ramp_up: str, rate: int, method: str
+) -> None:
     from attack.http_flood import HTTPFloodAttack
+
     dur = parse_duration(duration)
     ramp = parse_ramp(ramp_up)
-    _run_attack(HTTPFloodAttack, target, rate=rate, concurrent=concurrent,
-                method=method, duration=dur, max_requests=requests,
-                ramp_start=ramp[0], ramp_end=ramp[1], ramp_duration=ramp[2])
+    _run_attack(
+        HTTPFloodAttack,
+        target,
+        rate=rate,
+        concurrent=concurrent,
+        method=method,
+        duration=dur,
+        max_requests=requests,
+        ramp_start=ramp[0],
+        ramp_end=ramp[1],
+        ramp_duration=ramp[2],
+    )
 
 
 @cli.group()
@@ -188,6 +231,7 @@ def detect() -> None:
 @click.option("--threshold", "-t", default=5000, type=int)
 def monitor_cmd(interface: str, threshold: int) -> None:
     from detection.monitor import TrafficMonitor
+
     _run_detection(TrafficMonitor, "monitor", interface=interface, alert_threshold=threshold)
 
 
@@ -196,6 +240,7 @@ def monitor_cmd(interface: str, threshold: int) -> None:
 @click.option("--sensitivity", "-s", default=1.5, type=float)
 def anomaly_cmd(baseline: int, sensitivity: float) -> None:
     from detection.anomaly import AnomalyDetector
+
     _run_detection(AnomalyDetector, "anomaly", baseline_duration=baseline, sensitivity=sensitivity)
 
 
@@ -204,6 +249,7 @@ def anomaly_cmd(baseline: int, sensitivity: float) -> None:
 @click.option("--exfil-threshold", default=7.0, type=float)
 def entropy_cmd(ddos_threshold: float, exfil_threshold: float) -> None:
     from detection.entropy import EntropyAnalyzer
+
     _run_detection(EntropyAnalyzer, "entropy", ddos_threshold=ddos_threshold, exfil_threshold=exfil_threshold)
 
 
@@ -216,7 +262,7 @@ def target_group() -> None:
 @click.argument("target_id")
 @click.option("--profile", type=click.Choice(["lab", "staging", "production"]))
 @click.option("--manifest", type=click.Path(exists=True, dir_okay=False))
-def target_validate_cmd(target_id: str, profile: Optional[str], manifest: Optional[str]) -> None:
+def target_validate_cmd(target_id: str, profile: str | None, manifest: str | None) -> None:
     registry_ = _target_registry(manifest)
     result = registry_.validate(target_id, profile=profile)
     for address in result.resolved_addresses:
@@ -235,8 +281,9 @@ def target_validate_cmd(target_id: str, profile: Optional[str], manifest: Option
 @click.option("--profile", required=True, type=click.Choice(["staging", "production"]))
 @click.option("--ttl", default=300.0, type=click.FloatRange(min=1, max=3600))
 @click.option("--manifest", type=click.Path(exists=True, dir_okay=False))
-def target_approve_cmd(target_id: str, profile: str, ttl: float, manifest: Optional[str]) -> None:
+def target_approve_cmd(target_id: str, profile: str, ttl: float, manifest: str | None) -> None:
     from core.report_store import ReportStore
+
     registry_ = _target_registry(manifest)
     registry_.validate(target_id, profile=profile).require_valid()
     token = ReportStore().issue_approval(target_id, profile, ttl)
@@ -246,8 +293,9 @@ def target_approve_cmd(target_id: str, profile: str, ttl: float, manifest: Optio
 
 @cli.command("doctor")
 @click.option("--manifest", type=click.Path(exists=True, dir_okay=False))
-def doctor_cmd(manifest: Optional[str]) -> None:
+def doctor_cmd(manifest: str | None) -> None:
     from core.report_store import ReportStore
+
     checks: list[tuple[str, bool, str]] = []
     checks.append(("python", sys.version_info >= (3, 11), platform.python_version()))
     try:
@@ -260,8 +308,16 @@ def doctor_cmd(manifest: Optional[str]) -> None:
         checks.append(("targets", bool(registry_.targets), str(registry_.source)))
     except Exception as exc:
         checks.append(("targets", False, str(exc)))
-    checks.append(("docker", shutil.which("docker") is not None, shutil.which("docker") or "not installed (lab unavailable)"))
-    checks.append(("raw_socket", os.name == "posix" and hasattr(os, "geteuid") and os.geteuid() == 0, "optional; required only in lab L3/L4 containers"))
+    checks.append(
+        ("docker", shutil.which("docker") is not None, shutil.which("docker") or "not installed (lab unavailable)")
+    )
+    checks.append(
+        (
+            "raw_socket",
+            os.name == "posix" and hasattr(os, "geteuid") and os.geteuid() == 0,
+            "optional; required only in lab L3/L4 containers",
+        )
+    )
     for name, ok, detail in checks:
         click.echo(f"{'PASS' if ok else 'WARN'} {name}: {detail}")
     if not checks[0][1] or not checks[1][1]:
@@ -288,15 +344,16 @@ def scenario_run_cmd(
     scenario: str,
     target_id: str,
     profile: str,
-    rate: Optional[int],
-    concurrent: Optional[int],
+    rate: int | None,
+    concurrent: int | None,
     duration: str,
-    requests: Optional[int],
-    approval: Optional[str],
+    requests: int | None,
+    approval: str | None,
     settings: tuple[str, ...],
-    manifest: Optional[str],
+    manifest: str | None,
 ) -> None:
     from core.scenarios import ScenarioRunner
+
     params: dict[str, object] = {"duration": parse_duration(duration)}
     if rate is not None:
         params["rate"] = rate
@@ -330,17 +387,16 @@ def suite_group() -> None:
 def suite_run_cmd(
     suite_name: str,
     target_id: str,
-    profile: Optional[str],
-    approval: Optional[str],
-    manifest: Optional[str],
+    profile: str | None,
+    approval: str | None,
+    manifest: str | None,
 ) -> None:
     from core.scenarios import ScenarioDenied, ScenarioRunner
+
     registry_ = _target_registry(manifest)
     selected_profile = profile or registry_.get(target_id).profiles[0]
     try:
-        result = asyncio.run(
-            ScenarioRunner(registry_).run_suite(target_id, selected_profile, approval=approval)
-        )
+        result = asyncio.run(ScenarioRunner(registry_).run_suite(target_id, selected_profile, approval=approval))
     except ScenarioDenied as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(json.dumps(result, indent=2, default=str))
@@ -352,7 +408,7 @@ def suite_run_cmd(
 @click.option("--session-id", "-s", help="Legacy in-memory session ID")
 @click.option("--format", "-f", "fmt", default="terminal", type=click.Choice(["terminal", "json", "html", "csv"]))
 @click.pass_context
-def report_group(ctx: click.Context, session_id: Optional[str], fmt: str) -> None:
+def report_group(ctx: click.Context, session_id: str | None, fmt: str) -> None:
     """Show or export persistent run reports."""
     if ctx.invoked_subcommand is not None:
         return
@@ -385,8 +441,9 @@ def report_group(ctx: click.Context, session_id: Optional[str], fmt: str) -> Non
 @report_group.command("show")
 @click.argument("run_id", required=False)
 @click.option("--limit", default=20, type=click.IntRange(min=1, max=500))
-def report_show_cmd(run_id: Optional[str], limit: int) -> None:
+def report_show_cmd(run_id: str | None, limit: int) -> None:
     from core.report_store import ReportStore
+
     store = ReportStore()
     data: object = store.get_run(run_id) if run_id else store.list_runs(limit)
     if data is None:
@@ -398,8 +455,9 @@ def report_show_cmd(run_id: Optional[str], limit: int) -> None:
 @click.argument("run_id")
 @click.option("--format", "fmt", required=True, type=click.Choice(["json", "html", "csv"]))
 @click.option("--output", type=click.Path(dir_okay=False))
-def report_export_cmd(run_id: str, fmt: str, output: Optional[str]) -> None:
+def report_export_cmd(run_id: str, fmt: str, output: str | None) -> None:
     from core.report_store import ReportStore
+
     data = ReportStore().get_run(run_id)
     if not data:
         raise click.ClickException(f"run not found: {run_id}")
@@ -423,7 +481,7 @@ def report_export_cmd(run_id: str, fmt: str, output: Optional[str]) -> None:
 @cli.command("config")
 @click.option("--get", "key", help="Get config value (e.g. attack.default_rate)")
 @click.option("--set", "set_pair", help="Set config value (format: key=value)")
-def config_cmd(key: Optional[str], set_pair: Optional[str]) -> None:
+def config_cmd(key: str | None, set_pair: str | None) -> None:
     config = get_config()
     if set_pair:
         try:
@@ -438,12 +496,14 @@ def config_cmd(key: Optional[str], set_pair: Optional[str]) -> None:
         click.echo(f"{key} = {val}")
     else:
         import yaml
+
         click.echo(yaml.dump(config.model_dump(), default_flow_style=False))
 
 
 @cli.command("interfaces")
 def interfaces_cmd() -> None:
     from utils.network import get_interfaces
+
     for iface in get_interfaces():
         status = "UP" if iface.is_up else "DOWN"
         click.echo(f"{iface.name:15s} {iface.ip:15s} {iface.mac:20s} [{status}]")
@@ -454,12 +514,14 @@ def interfaces_cmd() -> None:
 @click.option("--no-ports", is_flag=True, help="Skip port scanning")
 def recon_cmd(target: str, no_ports: bool) -> None:
     from utils.validators import validate_target
+
     valid, host, error = validate_target(target)
     if not valid:
         click.echo(f"\n  [error] {error}\n")
         return
 
     from utils.target_profiler import scan_target
+
     profile = asyncio.run(scan_target(target, scan_ports=not no_ports))
 
     click.echo(f"\n  Target Profile: {profile.url}")
@@ -468,7 +530,7 @@ def recon_cmd(target: str, no_ports: bool) -> None:
     click.echo(f"  IP:      {profile.ip or '?'}")
     click.echo(f"  Port:    {profile.port} {'(HTTPS)' if profile.is_https else '(HTTP)'}")
     click.echo(f"  Status:  {profile.status_code or 'unreachable'}")
-    click.echo(f"  Time:    {profile.response_time*1000:.0f}ms")
+    click.echo(f"  Time:    {profile.response_time * 1000:.0f}ms")
     click.echo(f"  Server:  {profile.server or '?'}")
 
     if profile.tech_stack:
@@ -605,6 +667,7 @@ def _run_attack(cls, target: str, **kwargs):
     _print_run_result(result)
 
     from utils.log_writer import create_log, write_session_summary
+
     log_path = create_log(target, "scenario", cls.name)
     write_session_summary(log_path, result)
 
@@ -629,16 +692,16 @@ def _print_run_result(result: dict) -> None:
 def _run_defense(cls, name: str, **kwargs):
     from core.scenarios import ScenarioRunner
     from core.targets import TargetRegistry
+
     runner = ScenarioRunner(TargetRegistry([]))
     try:
-        result = asyncio.run(
-            runner.run_local_service(cls, name, "defense", "localhost", kwargs)
-        )
+        result = asyncio.run(runner.run_local_service(cls, name, "defense", "localhost", kwargs))
     except KeyboardInterrupt:
         click.echo("\nDefense stopped.")
         return
     _print_run_result(result)
     from utils.log_writer import create_log, write_session_summary
+
     log_path = create_log("defense://localhost", "defense", name)
     write_session_summary(log_path, result)
 
@@ -646,16 +709,16 @@ def _run_defense(cls, name: str, **kwargs):
 def _run_detection(cls, name: str, **kwargs):
     from core.scenarios import ScenarioRunner
     from core.targets import TargetRegistry
+
     runner = ScenarioRunner(TargetRegistry([]))
     try:
-        result = asyncio.run(
-            runner.run_local_service(cls, name, "detection", "monitor", kwargs)
-        )
+        result = asyncio.run(runner.run_local_service(cls, name, "detection", "monitor", kwargs))
     except KeyboardInterrupt:
         click.echo("\nDetection stopped.")
         return
     _print_run_result(result)
     from utils.log_writer import create_log, write_session_summary
+
     log_path = create_log("detection://monitor", "detection", name)
     write_session_summary(log_path, result)
 

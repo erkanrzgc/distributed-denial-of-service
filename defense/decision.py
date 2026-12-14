@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Protocol
 
 
-class DecisionAction(str, Enum):
+class DecisionAction(StrEnum):
     ALLOW = "allow"
     BLOCK = "block"
     THROTTLE = "throttle"

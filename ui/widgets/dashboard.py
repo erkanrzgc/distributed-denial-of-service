@@ -1,13 +1,9 @@
 from collections import deque
-from typing import Optional
+from typing import Any
 
-from rich.sparkline import Sparkline as RichSparkline
 from rich.text import Text
-from textual.app import ComposeResult
-from textual.containers import Container, Horizontal, Vertical
 from textual.reactive import reactive
 from textual.widgets import Static
-from textual.widget import Widget
 
 
 class TrafficGraph(Static):
@@ -15,7 +11,7 @@ class TrafficGraph(Static):
 
     def __init__(self, max_points: int = 60, **kwargs):
         super().__init__(**kwargs)
-        self._buffer = deque(maxlen=max_points)
+        self._buffer: deque[Any] = deque(maxlen=max_points)
         self._max_points = max_points
 
     def add_point(self, value: float) -> None:
@@ -65,7 +61,7 @@ class Gauge(Static):
         if self.label:
             text.append(f"{self.label}: ", style="dim")
         text.append(bar, style=style)
-        text.append(f" {pct*100:.0f}%", style="bold")
+        text.append(f" {pct * 100:.0f}%", style="bold")
         return text
 
 

@@ -1,7 +1,7 @@
 from textual.app import ComposeResult
-from textual.containers import Container, Horizontal, Vertical
+from textual.containers import Container
 from textual.screen import Screen
-from textual.widgets import Button, Footer, Header, Label, Static
+from textual.widgets import Button, Footer, Header, Static
 
 
 class MainMenuScreen(Screen):
@@ -73,10 +73,7 @@ class MainMenuScreen(Screen):
             pass
 
     def _get_buttons(self) -> list[Button]:
-        return [
-            w for w in self.query(".menu-btn")
-            if isinstance(w, Button)
-        ]
+        return [w for w in self.query(".menu-btn") if isinstance(w, Button)]
 
     def action_focus_next(self) -> None:
         btns = self._get_buttons()

@@ -3,13 +3,13 @@ import json
 import smtplib
 import time
 from email.mime.text import MIMEText
-from typing import Any, Optional
+from typing import Any
 
 import aiohttp
 import structlog
 
-from detection.base import BaseDetector
 from core.events import EventType, event_bus
+from detection.base import BaseDetector
 
 logger = structlog.get_logger(__name__)
 
@@ -21,6 +21,14 @@ class AlertSystem(BaseDetector):
     def __init__(self, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
         self._alert_queue: asyncio.Queue = asyncio.Queue()
+        self._webhook_url: str | None = None
+        self._slack_webhook: str | None = None
+        self._email_to: str | None = None
+        self._email_from: str | None = None
+        self._smtp_host: str | None = None
+        self._smtp_port: int = 587
+        self._smtp_user: str | None = None
+        self._smtp_pass: str | None = None
         self._stats = {
             "alerts_sent": 0,
             "webhooks_sent": 0,
@@ -32,14 +40,14 @@ class AlertSystem(BaseDetector):
 
     async def run(
         self,
-        webhook_url: Optional[str] = None,
-        email_to: Optional[str] = None,
-        email_from: Optional[str] = None,
-        smtp_host: Optional[str] = None,
+        webhook_url: str | None = None,
+        email_to: str | None = None,
+        email_from: str | None = None,
+        smtp_host: str | None = None,
         smtp_port: int = 587,
-        smtp_user: Optional[str] = None,
-        smtp_pass: Optional[str] = None,
-        slack_webhook: Optional[str] = None,
+        smtp_user: str | None = None,
+        smtp_pass: str | None = None,
+        slack_webhook: str | None = None,
         **kwargs: Any,
     ) -> None:
         self._webhook_url = webhook_url
@@ -76,20 +84,24 @@ class AlertSystem(BaseDetector):
             bus.unsubscribe(EventType.DETECT_FINGERPRINT, self._on_alert_event)
 
     def _on_alert_event(self, **data: Any) -> None:
-        self._alert_queue.put_nowait({
-            "time": time.time(),
-            "event": data.get("event", "unknown"),
-            "data": data,
-        })
+        self._alert_queue.put_nowait(
+            {
+                "time": time.time(),
+                "event": data.get("event", "unknown"),
+                "data": data,
+            }
+        )
 
-    def send_alert(self, title: str, message: str, severity: str = "warning", metadata: Optional[dict] = None) -> None:
-        self._alert_queue.put_nowait({
-            "time": time.time(),
-            "title": title,
-            "message": message,
-            "severity": severity,
-            "metadata": metadata or {},
-        })
+    def send_alert(self, title: str, message: str, severity: str = "warning", metadata: dict | None = None) -> None:
+        self._alert_queue.put_nowait(
+            {
+                "time": time.time(),
+                "title": title,
+                "message": message,
+                "severity": severity,
+                "metadata": metadata or {},
+            }
+        )
 
     async def _process_queue(self) -> None:
         while not self._alert_queue.empty():
@@ -124,6 +136,7 @@ class AlertSystem(BaseDetector):
                 logger.error("alert_dispatch_failed", error=str(r))
 
     async def _send_webhook(self, title: str, message: str, severity: str) -> None:
+        assert self._webhook_url is not None
         async with aiohttp.ClientSession() as session:
             payload = {"title": title, "message": message, "severity": severity, "timestamp": time.time()}
             async with session.post(self._webhook_url, json=payload, timeout=aiohttp.ClientTimeout(total=5)) as resp:
@@ -131,22 +144,28 @@ class AlertSystem(BaseDetector):
                     self._stats["webhooks_sent"] += 1
 
     async def _send_slack(self, title: str, message: str, severity: str) -> None:
+        assert self._slack_webhook is not None
         colors = {"info": "#36a64f", "warning": "#ffcc00", "critical": "#ff0000"}
         color = colors.get(severity, "#ffcc00")
         payload = {
-            "attachments": [{
-                "title": title,
-                "text": message,
-                "color": color,
-                "ts": int(time.time()),
-            }]
+            "attachments": [
+                {
+                    "title": title,
+                    "text": message,
+                    "color": color,
+                    "ts": int(time.time()),
+                }
+            ]
         }
-        async with aiohttp.ClientSession() as session:
-            async with session.post(self._slack_webhook, json=payload, timeout=aiohttp.ClientTimeout(total=5)) as resp:
-                if resp.status < 400:
-                    self._stats["slack_sent"] += 1
+        async with (
+            aiohttp.ClientSession() as session,
+            session.post(self._slack_webhook, json=payload, timeout=aiohttp.ClientTimeout(total=5)) as resp,
+        ):
+            if resp.status < 400:
+                self._stats["slack_sent"] += 1
 
     async def _send_email(self, title: str, message: str) -> None:
+        assert self._email_from is not None and self._email_to is not None
         try:
             msg = MIMEText(message)
             msg["Subject"] = f"[DDoS Toolkit] {title}"
@@ -159,9 +178,11 @@ class AlertSystem(BaseDetector):
             logger.error("email_send_failed", error=str(e))
 
     def _smtp_send(self, msg: MIMEText) -> None:
+        assert self._smtp_host is not None
         with smtplib.SMTP(self._smtp_host, self._smtp_port, timeout=10) as server:
             server.starttls()
             if self._smtp_user:
+                assert self._smtp_pass is not None
                 server.login(self._smtp_user, self._smtp_pass)
             server.send_message(msg)
             self._stats["emails_sent"] += 1

@@ -1,7 +1,6 @@
-import pytest
+from core.session import Session
 from detection.entropy import EntropyAnalyzer
 from detection.fingerprint import FingerprintTracker
-from core.session import Session
 
 
 class TestEntropyAnalyzer:
@@ -54,8 +53,12 @@ class TestFingerprintTracker:
 
     def test_group_similar_fingerprints(self):
         tracker = FingerprintTracker(session=Session(), event_bus=None)
-        fp1 = tracker.create_fingerprint({"rate": 1000, "protocol": "TCP", "port": 443, "packet_size_avg": 64, "flags": "SYN"})
-        fp2 = tracker.create_fingerprint({"rate": 1050, "protocol": "TCP", "port": 443, "packet_size_avg": 64, "flags": "SYN"})
+        tracker.create_fingerprint(
+            {"rate": 1000, "protocol": "TCP", "port": 443, "packet_size_avg": 64, "flags": "SYN"}
+        )
+        tracker.create_fingerprint(
+            {"rate": 1050, "protocol": "TCP", "port": 443, "packet_size_avg": 64, "flags": "SYN"}
+        )
         assert tracker._stats["fingerprints_created"] == 2
         assert tracker._stats["new_patterns"] == 1
 
@@ -64,5 +67,5 @@ class TestFingerprintTracker:
         data = {"rate": 5000, "protocol": "UDP", "port": 53}
         fp = tracker.create_fingerprint(data)
         tracker.register_known_attack(fp["hash"], "DNS Amplification", data)
-        fp2 = tracker.create_fingerprint(data)
+        tracker.create_fingerprint(data)
         assert tracker._stats["known_attacks_detected"] >= 1

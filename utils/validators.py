@@ -1,10 +1,9 @@
 import re
 import socket
 import urllib.parse
-from typing import Optional
 
 
-def validate_target(target: str) -> tuple[bool, Optional[str], Optional[str]]:
+def validate_target(target: str) -> tuple[bool, str | None, str | None]:
     if not target or not target.strip():
         return False, None, "Target is empty"
 
@@ -27,17 +26,14 @@ def validate_target(target: str) -> tuple[bool, Optional[str], Optional[str]]:
     if not host or "." not in host:
         return False, None, f"Not a valid hostname: {host}"
 
-    hostname_pattern = re.compile(
-        r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$"
-    )
-    if not hostname_pattern.match(host):
-        if not ip_pattern.match(host):
-            return False, None, f"Invalid hostname: {host}"
+    hostname_pattern = re.compile(r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$")
+    if not hostname_pattern.match(host) and not ip_pattern.match(host):
+        return False, None, f"Invalid hostname: {host}"
 
     try:
         socket.getaddrinfo(host, 80, socket.AF_INET, socket.SOCK_STREAM)
         return True, host, None
-    except (socket.gaierror, socket.herror, socket.timeout):
+    except (TimeoutError, socket.gaierror, socket.herror):
         return False, host, f"Cannot resolve {host} — check the address or your network"
 
 

@@ -1,6 +1,6 @@
 import asyncio
 import importlib
-from typing import Any, Optional, Type
+from typing import Any
 
 import structlog
 
@@ -17,10 +17,10 @@ class BaseModule:
     description: str = ""
     mode: str = "attack"
 
-    def __init__(self, session: Session, event_bus: EventBus):
+    def __init__(self, session: Session, event_bus: EventBus | None):
         self.session = session
         self.event_bus = event_bus
-        self._task: Optional[asyncio.Task] = None
+        self._task: asyncio.Task | None = None
 
     async def run(self, **kwargs: Any) -> None:
         raise NotImplementedError
@@ -61,32 +61,32 @@ class BaseModule:
 
 class ModuleRegistry:
     def __init__(self) -> None:
-        self._attack_modules: dict[str, Type[BaseModule]] = {}
-        self._defense_modules: dict[str, Type[BaseModule]] = {}
-        self._detection_modules: dict[str, Type[BaseModule]] = {}
+        self._attack_modules: dict[str, type[BaseModule]] = {}
+        self._defense_modules: dict[str, type[BaseModule]] = {}
+        self._detection_modules: dict[str, type[BaseModule]] = {}
 
-    def register_attack(self, module_class: Type[BaseModule]) -> Type[BaseModule]:
+    def register_attack(self, module_class: type[BaseModule]) -> type[BaseModule]:
         self._attack_modules[module_class.name] = module_class
         return module_class
 
-    def register_defense(self, module_class: Type[BaseModule]) -> Type[BaseModule]:
+    def register_defense(self, module_class: type[BaseModule]) -> type[BaseModule]:
         self._defense_modules[module_class.name] = module_class
         return module_class
 
-    def register_detection(self, module_class: Type[BaseModule]) -> Type[BaseModule]:
+    def register_detection(self, module_class: type[BaseModule]) -> type[BaseModule]:
         self._detection_modules[module_class.name] = module_class
         return module_class
 
-    def list_attacks(self) -> dict[str, Type[BaseModule]]:
+    def list_attacks(self) -> dict[str, type[BaseModule]]:
         return self._attack_modules
 
-    def list_defenses(self) -> dict[str, Type[BaseModule]]:
+    def list_defenses(self) -> dict[str, type[BaseModule]]:
         return self._defense_modules
 
-    def list_detections(self) -> dict[str, Type[BaseModule]]:
+    def list_detections(self) -> dict[str, type[BaseModule]]:
         return self._detection_modules
 
-    def get_module(self, name: str, mode: str = "attack") -> Optional[Type[BaseModule]]:
+    def get_module(self, name: str, mode: str = "attack") -> type[BaseModule] | None:
         if mode == "attack":
             return self._attack_modules.get(name)
         elif mode == "defense":
@@ -97,8 +97,31 @@ class ModuleRegistry:
 
     def auto_discover(self) -> None:
         modules_to_load = [
-            ("attack", ["syn_flood", "http_flood", "udp_flood", "slowloris", "slow_read", "layer7", "icmp_flood", "amplification"]),
-            ("defense", ["rate_limiter", "dynamic_firewall", "challenge", "traffic_shaper", "reverse_proxy", "waf", "data_guard"]),
+            (
+                "attack",
+                [
+                    "syn_flood",
+                    "http_flood",
+                    "udp_flood",
+                    "slowloris",
+                    "slow_read",
+                    "layer7",
+                    "icmp_flood",
+                    "amplification",
+                ],
+            ),
+            (
+                "defense",
+                [
+                    "rate_limiter",
+                    "dynamic_firewall",
+                    "challenge",
+                    "traffic_shaper",
+                    "reverse_proxy",
+                    "waf",
+                    "data_guard",
+                ],
+            ),
             ("detection", ["monitor", "anomaly", "fingerprint", "entropy", "alert"]),
         ]
         for package, modules in modules_to_load:

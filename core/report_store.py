@@ -7,16 +7,13 @@ import secrets
 import sqlite3
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
-
-DEFAULT_DB_PATH = Path(
-    os.environ.get("DDOS_DB_PATH", Path.home() / ".config" / "ddos-toolkit" / "runs.sqlite3")
-)
+DEFAULT_DB_PATH = Path(os.environ.get("DDOS_DB_PATH", Path.home() / ".config" / "ddos-toolkit" / "runs.sqlite3"))
 
 
 class ReportStore:
-    def __init__(self, path: Optional[str | Path] = None) -> None:
+    def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path else DEFAULT_DB_PATH
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
@@ -75,16 +72,14 @@ class ReportStore:
                 ),
             )
 
-    def get_run(self, run_id: str) -> Optional[dict[str, Any]]:
+    def get_run(self, run_id: str) -> dict[str, Any] | None:
         with self._connect() as db:
             row = db.execute("SELECT data_json FROM runs WHERE run_id=?", (run_id,)).fetchone()
         return json.loads(row["data_json"]) if row else None
 
     def list_runs(self, limit: int = 100) -> list[dict[str, Any]]:
         with self._connect() as db:
-            rows = db.execute(
-                "SELECT data_json FROM runs ORDER BY created_at DESC LIMIT ?", (limit,)
-            ).fetchall()
+            rows = db.execute("SELECT data_json FROM runs ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
         return [json.loads(row["data_json"]) for row in rows]
 
     def issue_approval(self, target_id: str, profile: str, ttl: float = 300) -> str:
@@ -114,7 +109,5 @@ class ReportStore:
                 or row["profile"] != profile
             ):
                 return False
-            updated = db.execute(
-                "UPDATE approvals SET used_at=? WHERE token_hash=? AND used_at IS NULL", (now, digest)
-            )
+            updated = db.execute("UPDATE approvals SET used_at=? WHERE token_hash=? AND used_at IS NULL", (now, digest))
             return updated.rowcount == 1

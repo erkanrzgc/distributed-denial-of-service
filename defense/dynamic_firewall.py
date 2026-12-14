@@ -92,7 +92,26 @@ class DynamicFirewall(BaseDefender):
                     check=False,
                 )
                 self._run_command(
-                    ["nft", "add", "chain", "inet", self._nft_table, "input", "{", "type", "filter", "hook", "input", "priority", "-10", ";", "policy", "accept", ";", "}"],
+                    [
+                        "nft",
+                        "add",
+                        "chain",
+                        "inet",
+                        self._nft_table,
+                        "input",
+                        "{",
+                        "type",
+                        "filter",
+                        "hook",
+                        "input",
+                        "priority",
+                        "-10",
+                        ";",
+                        "policy",
+                        "accept",
+                        ";",
+                        "}",
+                    ],
                     check=False,
                 )
                 self._run_command(
@@ -133,7 +152,19 @@ class DynamicFirewall(BaseDefender):
             if self._firewall_type == "iptables":
                 cmd = ["iptables", "-A", self._chain, "-s", ip, "-j", "DROP"]
                 if self._port:
-                    cmd = ["iptables", "-A", self._chain, "-s", ip, "-p", "tcp", "--dport", str(self._port), "-j", "DROP"]
+                    cmd = [
+                        "iptables",
+                        "-A",
+                        self._chain,
+                        "-s",
+                        ip,
+                        "-p",
+                        "tcp",
+                        "--dport",
+                        str(self._port),
+                        "-j",
+                        "DROP",
+                    ]
             else:
                 cmd = ["nft", "add", "element", "inet", self._nft_table, "blocked_v4", "{", ip, "}"]
 
@@ -161,7 +192,19 @@ class DynamicFirewall(BaseDefender):
             if self._firewall_type == "iptables":
                 cmd = ["iptables", "-D", self._chain, "-s", ip, "-j", "DROP"]
                 if self._port:
-                    cmd = ["iptables", "-D", self._chain, "-s", ip, "-p", "tcp", "--dport", str(self._port), "-j", "DROP"]
+                    cmd = [
+                        "iptables",
+                        "-D",
+                        self._chain,
+                        "-s",
+                        ip,
+                        "-p",
+                        "tcp",
+                        "--dport",
+                        str(self._port),
+                        "-j",
+                        "DROP",
+                    ]
             else:
                 cmd = ["nft", "delete", "element", "inet", self._nft_table, "blocked_v4", "{", ip, "}"]
 
@@ -178,10 +221,7 @@ class DynamicFirewall(BaseDefender):
 
     async def _monitor_connections(self) -> None:
         try:
-            result = subprocess.run(
-                ["ss", "-tan", "state", "established"],
-                capture_output=True, text=True, timeout=3
-            )
+            result = subprocess.run(["ss", "-tan", "state", "established"], capture_output=True, text=True, timeout=3)
             lines = result.stdout.strip().split("\n")[1:]
             if len(lines) > self._threshold_connections * 1.5:
                 logger.warning("high_connection_count", count=len(lines))

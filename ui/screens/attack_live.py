@@ -4,13 +4,13 @@ from pathlib import Path
 
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal, Vertical
-from textual.reactive import reactive
 from textual.screen import Screen
+from textual.timer import Timer
 from textual.widgets import Button, Footer, Header, Label, Static
 
-from core.engine import session_manager, registry
+from core.engine import registry, session_manager
 from core.session import SessionStatus
-from utils.log_writer import create_log, append_log, write_session_summary
+from utils.log_writer import append_log, create_log, write_session_summary
 
 
 class AttackLiveScreen(Screen):
@@ -76,16 +76,19 @@ class AttackLiveScreen(Screen):
     def __init__(self, config: dict, **kwargs):
         super().__init__(**kwargs)
         self.config = config
-        self._stat_timer = None
-        self._log_lines = []
-        self._log_file = None
+        self._stat_timer: Timer | None = None
+        self._log_lines: list[str] = []
+        self._log_file: Path | None = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
 
         with Container(id="live-container"):
             with Horizontal(id="status-bar"):
-                yield Label(f"ATTACK: {self.config.get('attack_type', '?')} → {self.config.get('target', '?')}", id="status-title")
+                yield Label(
+                    f"ATTACK: {self.config.get('attack_type', '?')} → {self.config.get('target', '?')}",
+                    id="status-title",
+                )
 
             with Horizontal(id="main-area"):
                 with Vertical(id="stats-panel"):
@@ -149,7 +152,11 @@ class AttackLiveScreen(Screen):
                 "port": self.config.get("port", 443),
                 "rate": self.config.get("rate", 1000),
                 "concurrent": self.config.get("concurrent", 100),
-                **({"method": self.config.get("method", "GET")} if self.config["attack_type"] in ("http_flood", "layer7") else {}),
+                **(
+                    {"method": self.config.get("method", "GET")}
+                    if self.config["attack_type"] in ("http_flood", "layer7")
+                    else {}
+                ),
             }
             await module.start(**kwargs)
 
@@ -189,7 +196,6 @@ class AttackLiveScreen(Screen):
         bw = (stats.bytes_sent * 8) / elapsed / 1_000_000 if elapsed > 0 else 0.0
 
         s_class = "low" if success >= 90 else ("mid" if success >= 50 else "high")
-        r_class = ""
         e_class = "" if stats.errors < 50 else "high"
 
         try:

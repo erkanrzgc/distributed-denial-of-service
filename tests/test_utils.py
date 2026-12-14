@@ -1,6 +1,5 @@
-import pytest
-from utils.crypto import ProofOfWorkChallenge, generate_hmac, verify_hmac, hash_token
-from utils.ip_utils import parse_target, is_private_ip
+from utils.crypto import ProofOfWorkChallenge, generate_hmac, hash_token, verify_hmac
+from utils.ip_utils import is_private_ip, parse_target
 
 
 class TestCrypto:
@@ -11,6 +10,7 @@ class TestCrypto:
 
         solution = f"{challenge.challenge}:test"
         import hashlib
+
         while not hashlib.sha256(solution.encode()).hexdigest().startswith("00"):
             challenge = ProofOfWorkChallenge.create(difficulty=2)
             solution = f"{challenge.challenge}:{hash(challenge.challenge) % 100000}"

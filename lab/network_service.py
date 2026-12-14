@@ -23,7 +23,7 @@ async def tcp_client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter)
         await asyncio.wait_for(reader.read(4096), timeout=30)
         writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
         await writer.drain()
-    except (asyncio.TimeoutError, ConnectionError):
+    except (TimeoutError, ConnectionError):
         pass
     finally:
         writer.close()

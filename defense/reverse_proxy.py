@@ -1,18 +1,18 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import urlsplit
 
 import aiohttp
-from aiohttp import web
 import structlog
+from aiohttp import web
 
 from core.events import EventType, event_bus
 from defense.base import BaseDefender
 from defense.challenge import ChallengeDefender
 from defense.data_guard import DataGuard
-from defense.decision import DecisionAction, DecisionChain, RequestContext
+from defense.decision import DecisionAction, DecisionChain, DecisionComponent, RequestContext
 from defense.rate_limiter import RateLimiter
 from defense.traffic_shaper import TrafficShaper
 from defense.waf import WAF
@@ -20,8 +20,15 @@ from defense.waf import WAF
 logger = structlog.get_logger(__name__)
 
 HOP_BY_HOP = {
-    "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
-    "te", "trailers", "transfer-encoding", "upgrade", "content-length",
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+    "content-length",
 }
 
 
@@ -31,12 +38,18 @@ class ReverseProxy(BaseDefender):
 
     def __init__(self, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
-        self._app: Optional[web.Application] = None
-        self._runner: Optional[web.AppRunner] = None
-        self._backend_session: Optional[aiohttp.ClientSession] = None
+        self._app: web.Application | None = None
+        self._runner: web.AppRunner | None = None
+        self._backend_session: aiohttp.ClientSession | None = None
         self._stats = {
-            "requests": 0, "blocked": 0, "passed": 0, "errors": 0,
-            "waf_triggers": 0, "rate_hits": 0, "throttled": 0, "challenged": 0,
+            "requests": 0,
+            "blocked": 0,
+            "passed": 0,
+            "errors": 0,
+            "waf_triggers": 0,
+            "rate_hits": 0,
+            "throttled": 0,
+            "challenged": 0,
         }
         self._waf = WAF(session=self.session, event_bus=self.event_bus)
         self._data_guard = DataGuard(session=self.session, event_bus=self.event_bus)
@@ -55,7 +68,7 @@ class ReverseProxy(BaseDefender):
         max_body_size: int = 10485760,
         burst_threshold: int = 5000,
         challenge_enabled: bool = False,
-        observer_url: Optional[str] = None,
+        observer_url: str | None = None,
         **kwargs: Any,
     ) -> None:
         host, port_text = listen.rsplit(":", 1) if ":" in listen else (listen, "8080")
@@ -68,7 +81,7 @@ class ReverseProxy(BaseDefender):
         self._rate_limiter.configure(rate_limit, rate_window, block_duration)
         self._traffic_shaper._burst_threshold = burst_threshold
         self._traffic_shaper._window_size = max(1, int(rate_window))
-        components = [self._rate_limiter, self._waf, self._data_guard, self._traffic_shaper]
+        components: list[DecisionComponent] = [self._rate_limiter, self._waf, self._data_guard, self._traffic_shaper]
         if challenge_enabled:
             components.append(self._challenge)
         self._chain = DecisionChain(components)
@@ -119,7 +132,9 @@ class ReverseProxy(BaseDefender):
             query=request.query_string,
             headers=dict(request.headers),
             body=body,
-            metadata={"challenge_required": self._challenge_enabled and request.headers.get("X-DDoS-Challenge") == "required"},
+            metadata={
+                "challenge_required": self._challenge_enabled and request.headers.get("X-DDoS-Challenge") == "required"
+            },
         )
         decision = self._chain.evaluate(context)
         if decision.action != DecisionAction.ALLOW:
@@ -148,7 +163,8 @@ class ReverseProxy(BaseDefender):
         target_url = self._backend_url + request.path_qs
         backend = urlsplit(self._backend_url)
         headers = {
-            key: value for key, value in request.headers.items()
+            key: value
+            for key, value in request.headers.items()
             if key.lower() not in HOP_BY_HOP and key.lower() != "host"
         }
         headers["X-Forwarded-For"] = client_ip
@@ -165,13 +181,12 @@ class ReverseProxy(BaseDefender):
             ) as response:
                 response_body = await response.read()
                 response_headers = {
-                    key: value for key, value in response.headers.items()
-                    if key.lower() not in HOP_BY_HOP
+                    key: value for key, value in response.headers.items() if key.lower() not in HOP_BY_HOP
                 }
                 self._stats["passed"] += 1
                 self._notify_observer(request, "waf", "allow")
                 return web.Response(status=response.status, headers=response_headers, body=response_body)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self._stats["errors"] += 1
             return web.Response(status=504, text="Gateway Timeout")
         except (aiohttp.ClientError, OSError) as exc:
@@ -182,7 +197,7 @@ class ReverseProxy(BaseDefender):
     def _check_rate_limit(self, ip: str) -> bool:
         return bool(self._rate_limiter.check_request(ip)["allowed"])
 
-    def _check_waf(self, request: web.Request) -> Optional[str]:
+    def _check_waf(self, request: web.Request) -> str | None:
         findings = self._waf.scan_request(request.method, request.path_qs, dict(request.headers))
         return findings[0]["type"] if findings else None
 
@@ -201,10 +216,8 @@ class ReverseProxy(BaseDefender):
         async def send() -> None:
             try:
                 async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=0.5)) as session:
-                    await session.post(
-                        f"{self._observer_url}/v1/runs/{run_id}/observe", json=payload
-                    )
-            except (aiohttp.ClientError, asyncio.TimeoutError):
+                    await session.post(f"{self._observer_url}/v1/runs/{run_id}/observe", json=payload)
+            except (TimeoutError, aiohttp.ClientError):
                 pass
 
         asyncio.create_task(send())

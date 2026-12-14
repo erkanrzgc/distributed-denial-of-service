@@ -6,7 +6,7 @@ from textual.containers import Container, Horizontal
 from textual.screen import Screen
 from textual.widgets import Button, Footer, Header, Input, Label, Select, Static, Switch
 
-from utils.target_profiler import scan_target
+from utils.target_profiler import TargetProfile, scan_target
 from utils.validators import validate_target
 
 LOG_DIR = Path("logs")
@@ -42,7 +42,7 @@ class AttackWizardScreen(Screen):
 
     def __init__(self, attack_module: str = "http_flood", **kwargs):
         super().__init__(**kwargs)
-        self._profile = None
+        self._profile: TargetProfile | None = None
         self._initial_module = attack_module
 
     def compose(self) -> ComposeResult:
@@ -94,7 +94,9 @@ class AttackWizardScreen(Screen):
 
             with Horizontal(classes="form-row"):
                 yield Label("method", classes="form-label")
-                yield Select([("GET", "GET"), ("POST", "POST"), ("HEAD", "HEAD")], value="GET", id="method", classes="form-input")
+                yield Select(
+                    [("GET", "GET"), ("POST", "POST"), ("HEAD", "HEAD")], value="GET", id="method", classes="form-input"
+                )
 
             with Horizontal(classes="form-row"):
                 yield Label("spoof", classes="form-label")
@@ -181,9 +183,7 @@ class AttackWizardScreen(Screen):
                         self.query_one("#port", Input).value = str(v)
                     elif k == "rate":
                         self.query_one("#rate", Input).value = str(v)
-                    elif k == "concurrent":
-                        self.query_one("#concurrent", Input).value = str(v)
-                    elif k == "connections":
+                    elif k == "concurrent" or k == "connections":
                         self.query_one("#concurrent", Input).value = str(v)
                     elif k == "method":
                         self.query_one("#method", Select).value = v
@@ -194,14 +194,22 @@ class AttackWizardScreen(Screen):
 
     def _show_profile(self, p) -> None:
         lines = []
-        status = f"[green]{p.status_code}[/]" if p.status_code and 200 <= p.status_code < 400 else f"[red]{p.status_code or '?'}[/]"
-        lines.append(f"{p.ip}  {status}  {p.response_time*1000:.0f}ms")
+        status = (
+            f"[green]{p.status_code}[/]"
+            if p.status_code and 200 <= p.status_code < 400
+            else f"[red]{p.status_code or '?'}[/]"
+        )
+        lines.append(f"{p.ip}  {status}  {p.response_time * 1000:.0f}ms")
 
         extras = []
-        if p.server: extras.append(p.server)
-        if p.tls_version: extras.append(p.tls_version)
-        if p.waf: extras.append(f"[yellow]WAF:{','.join(p.waf)}[/]")
-        if extras: lines.append("[dim]" + "  ".join(extras) + "[/]")
+        if p.server:
+            extras.append(p.server)
+        if p.tls_version:
+            extras.append(p.tls_version)
+        if p.waf:
+            extras.append(f"[yellow]WAF:{','.join(p.waf)}[/]")
+        if extras:
+            lines.append("[dim]" + "  ".join(extras) + "[/]")
 
         if p.suggested_attacks:
             lines.append("")
@@ -209,11 +217,16 @@ class AttackWizardScreen(Screen):
                 icon = "[green]>[/]" if s["priority"] == "high" else "[dim]-[/]"
                 cfg = s.get("config", {})
                 cfg_parts = []
-                if "port" in cfg: cfg_parts.append(f"port={cfg['port']}")
-                if "rate" in cfg: cfg_parts.append(f"rate={cfg['rate']}")
-                if "method" in cfg and cfg["method"] != "GET": cfg_parts.append(f"method={cfg['method']}")
-                if "spoof" in cfg and cfg["spoof"]: cfg_parts.append("spoof")
-                if "connections" in cfg: cfg_parts.append(f"conn={cfg['connections']}")
+                if "port" in cfg:
+                    cfg_parts.append(f"port={cfg['port']}")
+                if "rate" in cfg:
+                    cfg_parts.append(f"rate={cfg['rate']}")
+                if "method" in cfg and cfg["method"] != "GET":
+                    cfg_parts.append(f"method={cfg['method']}")
+                if "spoof" in cfg and cfg["spoof"]:
+                    cfg_parts.append("spoof")
+                if "connections" in cfg:
+                    cfg_parts.append(f"conn={cfg['connections']}")
                 cfg_str = "  ".join(cfg_parts)
                 lines.append(f"  {icon} [bold]{s['attack']}[/] [dim]{cfg_str}[/] — {s['reason']}")
 
@@ -237,9 +250,12 @@ class AttackWizardScreen(Screen):
                 "spoof": self.query_one("#spoof", Switch).value,
             }
         except ValueError:
-            self.query_one("#scan-panel", Static).update("[red]Invalid numeric value in port/rate/concurrency/duration[/]")
+            self.query_one("#scan-panel", Static).update(
+                "[red]Invalid numeric value in port/rate/concurrency/duration[/]"
+            )
             return
-        self._ensure_log_dir(host)
+        if host:
+            self._ensure_log_dir(host)
         self.app.action_show_attack_live(config)
 
     @staticmethod

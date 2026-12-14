@@ -16,7 +16,7 @@ class ICMPFloodAttack(BaseAttacker):
 
     async def run(
         self,
-        target: str,
+        target: str = "",
         rate: int = 1000,
         packet_size: int = 64,
         threads: int = 10,

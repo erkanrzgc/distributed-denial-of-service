@@ -3,16 +3,16 @@ from __future__ import annotations
 import ipaddress
 import os
 import socket
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, time, timezone
+from datetime import UTC, datetime, time
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional
+from typing import Any
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
 
 DEFAULT_TARGETS_FILE = Path("targets.yaml")
 
@@ -32,7 +32,7 @@ class HealthConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = True
-    url: Optional[str] = None
+    url: str | None = None
     timeout: float = Field(default=3.0, gt=0, le=30)
     interval: float = Field(default=1.0, gt=0)
     expected_statuses: list[int] = Field(default_factory=lambda: list(range(200, 400)))
@@ -44,10 +44,10 @@ class ObserverConfig(BaseModel):
     url: str
     required: bool = True
     mtls: bool = True
-    ca_cert: Optional[str] = None
-    client_cert: Optional[str] = None
-    client_key: Optional[str] = None
-    server_name: Optional[str] = None
+    ca_cert: str | None = None
+    client_cert: str | None = None
+    client_key: str | None = None
+    server_name: str | None = None
     timeout: float = Field(default=3.0, gt=0, le=30)
 
     @field_validator("url")
@@ -59,7 +59,7 @@ class ObserverConfig(BaseModel):
         return value.rstrip("/")
 
     @model_validator(mode="after")
-    def validate_mtls(self) -> "ObserverConfig":
+    def validate_mtls(self) -> ObserverConfig:
         # Plain HTTP is accepted only for an isolated lab observer.
         if self.mtls and self.url.startswith("https://"):
             missing = [
@@ -85,15 +85,15 @@ class MaintenanceWindow(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    start: Optional[datetime] = None
-    end: Optional[datetime] = None
+    start: datetime | None = None
+    end: datetime | None = None
     days: list[str] = Field(default_factory=list)
-    start_time: Optional[time] = None
-    end_time: Optional[time] = None
+    start_time: time | None = None
+    end_time: time | None = None
     timezone: str = "UTC"
 
     @model_validator(mode="after")
-    def complete_window(self) -> "MaintenanceWindow":
+    def complete_window(self) -> MaintenanceWindow:
         absolute = self.start is not None or self.end is not None
         recurring = bool(self.days) or self.start_time is not None or self.end_time is not None
         if absolute and (self.start is None or self.end is None):
@@ -105,11 +105,11 @@ class MaintenanceWindow(BaseModel):
         ZoneInfo(self.timezone)
         return self
 
-    def contains(self, now: Optional[datetime] = None) -> bool:
-        now = now or datetime.now(timezone.utc)
+    def contains(self, now: datetime | None = None) -> bool:
+        now = now or datetime.now(UTC)
         if self.start and self.end:
-            start = self.start if self.start.tzinfo else self.start.replace(tzinfo=timezone.utc)
-            end = self.end if self.end.tzinfo else self.end.replace(tzinfo=timezone.utc)
+            start = self.start if self.start.tzinfo else self.start.replace(tzinfo=UTC)
+            end = self.end if self.end.tzinfo else self.end.replace(tzinfo=UTC)
             return start <= now.astimezone(start.tzinfo) <= end
 
         local = now.astimezone(ZoneInfo(self.timezone))
@@ -128,13 +128,13 @@ class Target(BaseModel):
 
     id: str
     profiles: list[str] = Field(default_factory=lambda: ["lab"])
-    url: Optional[str] = None
+    url: str | None = None
     endpoints: dict[str, str] = Field(default_factory=dict)
     domains: list[str] = Field(default_factory=list)
     ip_addresses: list[str] = Field(default_factory=list, alias="ips")
     allowed_cidrs: list[str]
     allowed_vectors: list[str] = Field(default_factory=list)
-    observer: Optional[ObserverConfig] = None
+    observer: ObserverConfig | None = None
     health: HealthConfig = Field(default_factory=HealthConfig)
     limits: TargetLimits = Field(default_factory=TargetLimits)
     maintenance_windows: list[MaintenanceWindow] = Field(default_factory=list)
@@ -162,8 +162,12 @@ class Target(BaseModel):
         if isinstance(data.get("observer"), str):
             data["observer"] = {"url": data["observer"]}
         limit_keys = {
-            "max_rps", "max_concurrency", "max_duration", "max_packets",
-            "max_p95_ms", "error_budget_percent",
+            "max_rps",
+            "max_concurrency",
+            "max_duration",
+            "max_packets",
+            "max_p95_ms",
+            "error_budget_percent",
         }
         inline_limits = {key: data.pop(key) for key in list(data) if key in limit_keys}
         if inline_limits:
@@ -189,7 +193,7 @@ class Target(BaseModel):
         return values
 
     @model_validator(mode="after")
-    def has_endpoint(self) -> "Target":
+    def has_endpoint(self) -> Target:
         if not self.url and not self.endpoints and not self.domains and not self.ip_addresses:
             raise ValueError("target must define url, endpoint, domain, or IP")
         for profile, endpoint in self.endpoints.items():
@@ -214,7 +218,7 @@ class Target(BaseModel):
             return self.domains[0]
         return self.ip_addresses[0]
 
-    def in_maintenance(self, now: Optional[datetime] = None) -> bool:
+    def in_maintenance(self, now: datetime | None = None) -> bool:
         return any(window.contains(now) for window in self.maintenance_windows)
 
     def permits_address(self, address: str) -> bool:
@@ -250,7 +254,7 @@ def _resolve(host: str) -> Iterable[str]:
 
 
 class TargetRegistry:
-    def __init__(self, targets: Iterable[Target], source: Optional[Path] = None) -> None:
+    def __init__(self, targets: Iterable[Target], source: Path | None = None) -> None:
         items = list(targets)
         self.targets = {target.id: target for target in items}
         if len(self.targets) != len(items):
@@ -258,7 +262,7 @@ class TargetRegistry:
         self.source = source
 
     @classmethod
-    def load(cls, path: Optional[str | Path] = None) -> "TargetRegistry":
+    def load(cls, path: str | Path | None = None) -> TargetRegistry:
         source = Path(path) if path else Path(os.environ.get("DDOS_TARGETS_FILE", DEFAULT_TARGETS_FILE))
         if not source.exists():
             raise TargetValidationError(f"target manifest not found: {source}")
@@ -285,10 +289,10 @@ class TargetRegistry:
     def validate(
         self,
         target_id: str,
-        profile: Optional[str] = None,
-        vector: Optional[str] = None,
+        profile: str | None = None,
+        vector: str | None = None,
         resolver: Resolver = _resolve,
-        now: Optional[datetime] = None,
+        now: datetime | None = None,
     ) -> ValidationResult:
         target = self.get(target_id)
         errors: list[str] = []
@@ -336,9 +340,7 @@ class TargetRegistry:
             if not target.reflectors:
                 errors.append("closed topology has no owned reflector")
             for reflector in target.reflectors:
-                parsed_reflector = urlparse(
-                    reflector if "://" in reflector else f"//{reflector}"
-                )
+                parsed_reflector = urlparse(reflector if "://" in reflector else f"//{reflector}")
                 reflector_host = parsed_reflector.hostname
                 if not reflector_host:
                     errors.append(f"invalid reflector: {reflector}")
@@ -349,9 +351,7 @@ class TargetRegistry:
                         errors.append(f"reflector {reflector_host} did not resolve")
                     for address in reflector_addresses:
                         if not target.permits_address(address):
-                            errors.append(
-                                f"reflector address {address} is outside allowed CIDRs"
-                            )
+                            errors.append(f"reflector address {address} is outside allowed CIDRs")
                 except (OSError, ValueError) as exc:
                     errors.append(f"cannot resolve reflector {reflector_host}: {exc}")
 

@@ -1,12 +1,12 @@
 import asyncio
 import time
 from collections import defaultdict, deque
-from typing import Any, Optional
+from typing import Any
 
 import structlog
 
-from detection.base import BaseDetector
 from core.events import EventType
+from detection.base import BaseDetector
 from utils.network import get_default_interface
 
 logger = structlog.get_logger(__name__)
@@ -21,10 +21,15 @@ class TrafficMonitor(BaseDetector):
         self._traffic_log: deque[dict] = deque(maxlen=1000)
         self._connections: dict[str, int] = defaultdict(int)
         self._stats = {
-            "total_packets": 0, "total_bytes": 0,
-            "packets_per_sec": 0, "bytes_per_sec": 0,
-            "active_connections": 0, "unique_ips": 0,
-            "tcp_packets": 0, "udp_packets": 0, "icmp_packets": 0,
+            "total_packets": 0,
+            "total_bytes": 0,
+            "packets_per_sec": 0,
+            "bytes_per_sec": 0,
+            "active_connections": 0,
+            "unique_ips": 0,
+            "tcp_packets": 0,
+            "udp_packets": 0,
+            "icmp_packets": 0,
             "alert_threshold": 5000,
         }
         self._last_check = time.monotonic()
@@ -33,7 +38,7 @@ class TrafficMonitor(BaseDetector):
 
     async def run(
         self,
-        interface: Optional[str] = None,
+        interface: str | None = None,
         alert_threshold: int = 5000,
         capture_filter: str = "",
         **kwargs: Any,
@@ -43,15 +48,15 @@ class TrafficMonitor(BaseDetector):
         has_scapy = False
         try:
             from scapy.all import AsyncSniffer
+
             self._sniffer_class = AsyncSniffer
             has_scapy = True
         except ImportError:
             logger.warning("scapy_not_available", message="Packet capture disabled. Install with: pip install scapy")
 
-        self._interface = interface or (get_default_interface().name if get_default_interface() else "eth0")
+        default_interface = get_default_interface()
+        self._interface = interface or (default_interface.name if default_interface else "eth0")
         logger.info("monitor_started", interface=self._interface, threshold=alert_threshold)
-
-
 
         if has_scapy:
             sniffer = self._sniffer_class(
@@ -78,7 +83,8 @@ class TrafficMonitor(BaseDetector):
 
     def _process_packet(self, pkt: Any) -> None:
         try:
-            from scapy.all import IP, TCP, UDP, ICMP
+            from scapy.all import ICMP, IP, TCP, UDP
+
             self._stats["total_packets"] += 1
             pkt_len = len(pkt)
             self._stats["total_bytes"] += pkt_len
@@ -96,13 +102,16 @@ class TrafficMonitor(BaseDetector):
             elif ICMP in pkt:
                 self._stats["icmp_packets"] += 1
 
-            self._traffic_log.append({
-                "time": time.time(),
-                "size": pkt_len,
-                "src": getattr(pkt[IP] if IP in pkt else None, "src", "?"),
-                "dst": getattr(pkt[IP] if IP in pkt else None, "dst", "?"),
-                "proto": "TCP" if TCP in pkt else ("UDP" if UDP in pkt else ("ICMP" if ICMP in pkt else "OTHER")),
-            })
+            ip_layer = pkt.get(IP, None)
+            self._traffic_log.append(
+                {
+                    "time": time.time(),
+                    "size": pkt_len,
+                    "src": getattr(ip_layer, "src", "?"),
+                    "dst": getattr(ip_layer, "dst", "?"),
+                    "proto": "TCP" if TCP in pkt else ("UDP" if UDP in pkt else ("ICMP" if ICMP in pkt else "OTHER")),
+                }
+            )
         except Exception:
             pass
 

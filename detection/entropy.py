@@ -1,11 +1,11 @@
 import math
 from collections import Counter
-from typing import Any, Optional
+from typing import Any
 
 import structlog
 
-from detection.base import BaseDetector
 from core.events import EventType, event_bus
+from detection.base import BaseDetector
 
 logger = structlog.get_logger(__name__)
 
@@ -48,7 +48,7 @@ class EntropyAnalyzer(BaseDetector):
         self,
         src_ips: list[str],
         dst_ips: list[str],
-        payloads: Optional[list[bytes]] = None,
+        payloads: list[bytes] | None = None,
     ) -> dict[str, Any]:
         self._stats["checks"] += 1
 
@@ -70,13 +70,17 @@ class EntropyAnalyzer(BaseDetector):
         if dst_entropy < self._ddos_threshold:
             self._stats["ddos_alerts"] += 1
             self._stats["low_entropy_events"] += 1
-            result["alerts"].append({"type": "DDoS_LIKELY", "reason": "Low destination entropy suggests focused attack"})
+            result["alerts"].append(
+                {"type": "DDoS_LIKELY", "reason": "Low destination entropy suggests focused attack"}
+            )
             logger.warning("ddos_entropy_alert", dst_entropy=dst_entropy)
 
         if payload_entropy > self._exfil_threshold:
             self._stats["exfil_alerts"] += 1
             self._stats["high_entropy_events"] += 1
-            result["alerts"].append({"type": "EXFILTRATION_POSSIBLE", "reason": "High payload entropy (encrypted/encoded data)"})
+            result["alerts"].append(
+                {"type": "EXFILTRATION_POSSIBLE", "reason": "High payload entropy (encrypted/encoded data)"}
+            )
             logger.warning("exfil_entropy_alert", payload_entropy=payload_entropy)
 
         if src_entropy < 0.5 and dst_entropy > 2.0:

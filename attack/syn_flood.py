@@ -16,7 +16,7 @@ class SYNFloodAttack(BaseAttacker):
 
     async def run(
         self,
-        target: str,
+        target: str = "",
         port: int = 443,
         rate: int = 1000,
         threads: int = 10,

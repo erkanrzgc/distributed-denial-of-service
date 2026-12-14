@@ -6,8 +6,8 @@ from typing import Any
 
 import structlog
 
-from detection.base import BaseDetector
 from core.events import EventType, event_bus
+from detection.base import BaseDetector
 
 logger = structlog.get_logger(__name__)
 
@@ -85,7 +85,7 @@ class FingerprintTracker(BaseDetector):
         return hashlib.sha256("|".join(features).encode()).hexdigest()[:16]
 
     def _group_fingerprint(self, fp: dict[str, Any]) -> None:
-        for attack_id, attack in list(self._active_attacks.items()):
+        for _attack_id, attack in list(self._active_attacks.items()):
             similarity = self._calculate_similarity(fp, attack)
             if similarity >= self._similarity_threshold:
                 attack["fingerprints"].append(fp)
@@ -134,8 +134,7 @@ class FingerprintTracker(BaseDetector):
             self._known_attacks[fp["hash"]]["hit_count"] += 1
             self._known_attacks[fp["hash"]]["last_hit"] = time.time()
             self._stats["known_attacks_detected"] += 1
-            logger.warning("known_attack_pattern", signature=fp["hash"],
-                           data=self._known_attacks[fp["hash"]]["label"])
+            logger.warning("known_attack_pattern", signature=fp["hash"], data=self._known_attacks[fp["hash"]]["label"])
 
     def register_known_attack(self, signature: str, label: str, data: dict) -> None:
         self._known_attacks[signature] = {
@@ -148,24 +147,23 @@ class FingerprintTracker(BaseDetector):
 
     def _cleanup_expired_attacks(self) -> None:
         now = time.time()
-        expired = [
-            aid for aid, a in self._active_attacks.items()
-            if now - a["last_seen"] > self._group_timeout
-        ]
-        for aid in expired:
-            del self._active_attacks[aid]
+        expired = [aid for aid, a in self._active_attacks.items() if now - a["last_seen"] > self._group_timeout]
+        for _aid in expired:
+            del self._active_attacks[_aid]
             self._stats["tracked_attacks"] -= 1
 
     def get_active_attacks(self) -> list[dict]:
         attacks = []
-        for aid, attack in self._active_attacks.items():
-            attacks.append({
-                "id": attack["id"],
-                "count": attack["count"],
-                "duration": time.time() - attack["first_seen"],
-                "signature": attack["signature"],
-                "last_seen": attack["last_seen"],
-            })
+        for _aid, attack in self._active_attacks.items():
+            attacks.append(
+                {
+                    "id": attack["id"],
+                    "count": attack["count"],
+                    "duration": time.time() - attack["first_seen"],
+                    "signature": attack["signature"],
+                    "last_seen": attack["last_seen"],
+                }
+            )
         return sorted(attacks, key=lambda x: x["count"], reverse=True)
 
     def get_known_attacks(self) -> list[dict]:

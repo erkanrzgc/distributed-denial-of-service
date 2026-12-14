@@ -2,7 +2,7 @@ import json
 import math
 import re
 from collections import Counter
-from typing import Any, Optional
+from typing import Any
 
 import structlog
 
@@ -24,9 +24,20 @@ PII_PATTERNS = {
 }
 
 SENSITIVE_KEYWORDS = [
-    "password", "secret", "token", "api_key", "apikey", "private",
-    "credentials", "database_url", "connection_string", "access_key",
-    "ssh_key", "certificate", "authorization", "bearer",
+    "password",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "private",
+    "credentials",
+    "database_url",
+    "connection_string",
+    "access_key",
+    "ssh_key",
+    "certificate",
+    "authorization",
+    "bearer",
 ]
 
 
@@ -62,12 +73,12 @@ class DataGuard(BaseDefender):
         self._entropy_threshold = entropy_threshold
         self._scan_pii = scan_pii
         self._scan_headers = scan_headers
-        logger.info("data_guard_started", max_body= max_body_size, entropy=entropy_threshold)
+        logger.info("data_guard_started", max_body=max_body_size, entropy=entropy_threshold)
 
         await self.session.wait_for_stop()
 
-    def scan_body(self, body: bytes, content_type: Optional[str] = None) -> dict[str, Any]:
-        result = {
+    def scan_body(self, body: bytes, content_type: str | None = None) -> dict[str, Any]:
+        result: dict[str, Any] = {
             "allowed": True,
             "reason": "ok",
             "findings": [],
@@ -87,7 +98,9 @@ class DataGuard(BaseDefender):
         entropy = self._calculate_entropy(body)
         if entropy > self._entropy_threshold:
             self._stats["high_entropy"] += 1
-            result["findings"].append({"type": "HIGH_ENTROPY", "entropy": entropy, "threshold": self._entropy_threshold})
+            result["findings"].append(
+                {"type": "HIGH_ENTROPY", "entropy": entropy, "threshold": self._entropy_threshold}
+            )
             logger.warning("high_entropy_detected", entropy=entropy)
 
         if self._scan_pii:
@@ -100,15 +113,16 @@ class DataGuard(BaseDefender):
                     self._stats["blocked"] += 1
                     result["allowed"] = False
                     result["reason"] = "pii_leak"
-                    logger.warning("pii_detected_in_body", count=len(pii_findings),
-                                   types=[f["type"] for f in pii_findings])
+                    logger.warning(
+                        "pii_detected_in_body", count=len(pii_findings), types=[f["type"] for f in pii_findings]
+                    )
             except Exception as e:
                 logger.debug("pii_scan_error", error=str(e))
 
         return result
 
     def scan_headers(self, headers: dict[str, str]) -> dict[str, Any]:
-        result = {
+        result: dict[str, Any] = {
             "allowed": True,
             "reason": "ok",
             "findings": [],
@@ -142,11 +156,13 @@ class DataGuard(BaseDefender):
         for pii_type, pattern in PII_PATTERNS.items():
             matches = pattern.findall(text)
             if matches:
-                findings.append({
-                    "type": f"PII_{pii_type.upper()}",
-                    "count": len(matches),
-                    "examples": list(set(str(m) for m in matches[:3])),
-                })
+                findings.append(
+                    {
+                        "type": f"PII_{pii_type.upper()}",
+                        "count": len(matches),
+                        "examples": list(set(str(m) for m in matches[:3])),
+                    }
+                )
         return findings
 
     @staticmethod

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import ssl
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import aiohttp
 
@@ -34,21 +34,19 @@ class ObserverClient:
         context.check_hostname = True
         return context
 
-    async def _request(
-        self, method: str, path: str, payload: Optional[dict[str, Any]] = None
-    ) -> dict[str, Any]:
+    async def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         timeout = aiohttp.ClientTimeout(total=self.config.timeout)
         connector = aiohttp.TCPConnector(ssl=self._ssl, limit=4)
         try:
-            async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
-                async with session.request(
-                    method, f"{self.config.url}{path}", json=payload
-                ) as response:
-                    if response.status >= 400:
-                        raise ObserverError(f"observer returned HTTP {response.status}")
-                    if response.content_type == "application/json":
-                        return await response.json()
-                    return {"ok": True}
+            async with (
+                aiohttp.ClientSession(timeout=timeout, connector=connector) as session,
+                session.request(method, f"{self.config.url}{path}", json=payload) as response,
+            ):
+                if response.status >= 400:
+                    raise ObserverError(f"observer returned HTTP {response.status}")
+                if response.content_type == "application/json":
+                    return await response.json()
+                return {"ok": True}
         except (aiohttp.ClientError, TimeoutError, ssl.SSLError) as exc:
             raise ObserverError(f"observer connection failed: {exc}") from exc
 

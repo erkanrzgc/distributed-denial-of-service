@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import Callable
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 import structlog
@@ -8,7 +8,7 @@ import structlog
 logger = structlog.get_logger(__name__)
 
 
-class EventType(str, Enum):
+class EventType(StrEnum):
     SESSION_STARTED = "session_started"
     SESSION_STOPPED = "session_stopped"
     SESSION_PAUSED = "session_paused"
@@ -68,7 +68,7 @@ class EventBus:
                             await result
                     except Exception as e:
                         logger.warning("event_handler_error", event=event_type.value, error=str(e))
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue
             except asyncio.CancelledError:
                 break

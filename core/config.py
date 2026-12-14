@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import structlog
 import yaml
@@ -17,11 +17,13 @@ class AttackConfig(BaseModel):
     default_concurrency: int = Field(default=100, ge=1, le=10000)
     default_duration: int = Field(default=30, ge=1)
     spoof_enabled: bool = False
-    user_agents: list[str] = Field(default_factory=lambda: [
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
-    ])
+    user_agents: list[str] = Field(
+        default_factory=lambda: [
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+        ]
+    )
 
 
 class DefenseConfig(BaseModel):
@@ -36,9 +38,9 @@ class DefenseConfig(BaseModel):
 
 
 class AlertConfig(BaseModel):
-    webhook_url: Optional[str] = None
-    email: Optional[str] = None
-    slack_webhook: Optional[str] = None
+    webhook_url: str | None = None
+    email: str | None = None
+    slack_webhook: str | None = None
     threshold_rps: int = Field(default=5000, ge=1)
     threshold_concurrent: int = Field(default=1000, ge=1)
 
@@ -97,7 +99,7 @@ class ToolkitConfig(BaseModel):
         self.save()
 
 
-global_config: Optional[ToolkitConfig] = None
+global_config: ToolkitConfig | None = None
 
 
 def get_config() -> ToolkitConfig:

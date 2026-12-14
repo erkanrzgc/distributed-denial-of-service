@@ -1,7 +1,7 @@
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal
 from textual.screen import Screen
-from textual.widgets import Button, Footer, Header, Label, Static
+from textual.widgets import Button, Footer, Header, Static
 
 
 class AttackMenuScreen(Screen):
@@ -33,9 +33,14 @@ class AttackMenuScreen(Screen):
     ]
 
     MODULE_MAP = {
-        "btn_http": "http_flood", "btn_syn": "syn_flood", "btn_udp": "udp_flood",
-        "btn_slowloris": "slowloris", "btn_slowread": "slow_read", "btn_layer7": "layer7",
-        "btn_icmp": "icmp_flood", "btn_amp": "amplification",
+        "btn_http": "http_flood",
+        "btn_syn": "syn_flood",
+        "btn_udp": "udp_flood",
+        "btn_slowloris": "slowloris",
+        "btn_slowread": "slow_read",
+        "btn_layer7": "layer7",
+        "btn_icmp": "icmp_flood",
+        "btn_amp": "amplification",
     }
 
     def compose(self) -> ComposeResult:
@@ -103,11 +108,26 @@ class AttackMenuScreen(Screen):
     def action_back(self) -> None:
         self.app.pop_screen()
 
-    def action_http(self) -> None: self._start_module("http_flood")
-    def action_syn(self) -> None: self._start_module("syn_flood")
-    def action_udp(self) -> None: self._start_module("udp_flood")
-    def action_slowloris(self) -> None: self._start_module("slowloris")
-    def action_slowread(self) -> None: self._start_module("slow_read")
-    def action_layer7(self) -> None: self._start_module("layer7")
-    def action_icmp(self) -> None: self._start_module("icmp_flood")
-    def action_amp(self) -> None: self._start_module("amplification")
+    def action_http(self) -> None:
+        self._start_module("http_flood")
+
+    def action_syn(self) -> None:
+        self._start_module("syn_flood")
+
+    def action_udp(self) -> None:
+        self._start_module("udp_flood")
+
+    def action_slowloris(self) -> None:
+        self._start_module("slowloris")
+
+    def action_slowread(self) -> None:
+        self._start_module("slow_read")
+
+    def action_layer7(self) -> None:
+        self._start_module("layer7")
+
+    def action_icmp(self) -> None:
+        self._start_module("icmp_flood")
+
+    def action_amp(self) -> None:
+        self._start_module("amplification")

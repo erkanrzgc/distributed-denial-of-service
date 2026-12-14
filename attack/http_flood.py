@@ -5,7 +5,7 @@ import random
 import ssl
 import time
 from collections import defaultdict
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
@@ -24,7 +24,7 @@ USER_AGENTS = [
 ]
 
 
-def build_url(target: str, path: str = "/", port: Optional[int] = None) -> str:
+def build_url(target: str, path: str = "/", port: int | None = None) -> str:
     if not target.startswith(("http://", "https://")):
         scheme = "https" if port == 443 else "http"
         suffix = f":{port}" if port and port not in {80, 443} else ""
@@ -42,15 +42,15 @@ class HTTPFloodAttack(BaseAttacker):
 
     async def run(
         self,
-        target: str,
+        target: str = "",
         method: str = "GET",
         path: str = "/",
-        port: Optional[int] = None,
+        port: int | None = None,
         rate: int = 100,
         concurrent: int = 50,
         max_requests: int = 0,
-        body: Optional[str | bytes] = None,
-        headers: Optional[dict[str, str]] = None,
+        body: str | bytes | None = None,
+        headers: dict[str, str] | None = None,
         ramp_start: int = 0,
         ramp_end: int = 0,
         ramp_duration: float = 0,
@@ -66,11 +66,7 @@ class HTTPFloodAttack(BaseAttacker):
 
         url = build_url(target, path, port)
         method = method.upper()
-        ssl_context: ssl.SSLContext | bool
-        if verify_tls:
-            ssl_context = ssl.create_default_context()
-        else:
-            ssl_context = False
+        ssl_context: ssl.SSLContext | bool = ssl.create_default_context() if verify_tls else False
 
         worker_count = max(concurrent, ramp_end if ramp_end > 0 else 0)
         connector = aiohttp.TCPConnector(
@@ -82,9 +78,7 @@ class HTTPFloodAttack(BaseAttacker):
             ttl_dns_cache=300,
             keepalive_timeout=30,
         )
-        timeout = aiohttp.ClientTimeout(
-            total=request_timeout, connect=connect_timeout, sock_read=read_timeout
-        )
+        timeout = aiohttp.ClientTimeout(total=request_timeout, connect=connect_timeout, sock_read=read_timeout)
         client = aiohttp.ClientSession(connector=connector, timeout=timeout)
         controller = GlobalRateController(rate)
         latency_hist = Histogram()
@@ -139,7 +133,7 @@ class HTTPFloodAttack(BaseAttacker):
                         error_types[f"http_status:{response.status}"] += 1
                     else:
                         self.session.stats.passed_count += 1
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self.session.stats.errors += 1
                 error_types["timeout"] += 1
             except aiohttp.ClientConnectorCertificateError:

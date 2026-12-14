@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,7 @@ class GlobalRateController:
         self._lock = asyncio.Lock()
         self.samples: list[RateSample] = []
 
-    def current_rate(self, now: Optional[float] = None) -> float:
+    def current_rate(self, now: float | None = None) -> float:
         now = self._clock() if now is None else now
         elapsed = max(0.0, now - self._started)
         if self.ramp_duration <= 0 or elapsed >= self.ramp_duration:

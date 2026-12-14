@@ -1,6 +1,5 @@
 import ipaddress
 import random
-from typing import Optional
 
 import structlog
 
@@ -33,10 +32,11 @@ def is_private_ip(ip: str) -> bool:
         return False
 
 
-def geo_lookup(ip: str) -> Optional[dict]:
+def geo_lookup(ip: str) -> dict | None:
     try:
         import json
         import urllib.request
+
         url = f"http://ip-api.com/json/{ip}?fields=country,regionName,city,isp,org,as"
         req = urllib.request.Request(url, headers={"User-Agent": "ddos-toolkit/1.0"})
         with urllib.request.urlopen(req, timeout=3) as resp:
@@ -54,8 +54,9 @@ def geo_lookup(ip: str) -> Optional[dict]:
         return None
 
 
-def parse_target(target: str) -> tuple[str, Optional[int], bool]:
+def parse_target(target: str) -> tuple[str, int | None, bool]:
     import re
+
     is_url = target.startswith(("http://", "https://"))
     host = target
     port = None

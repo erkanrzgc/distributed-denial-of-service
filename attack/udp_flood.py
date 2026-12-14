@@ -16,7 +16,7 @@ class UDPFloodAttack(BaseAttacker):
 
     async def run(
         self,
-        target: str,
+        target: str = "",
         port: int = 53,
         rate: int = 1000,
         packet_size: int = 512,

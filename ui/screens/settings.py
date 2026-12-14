@@ -1,3 +1,5 @@
+from typing import cast
+
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal
 from textual.screen import Screen
@@ -96,7 +98,7 @@ class SettingsScreen(Screen):
     def _save_settings(self) -> None:
         config = get_config()
         try:
-            config.ui.theme = self.query_one("#theme", Select).value
+            config.ui.theme = cast(str, self.query_one("#theme", Select).value)
             config.ui.refresh_rate = int(self.query_one("#refresh_rate", Input).value)
             config.ui.mouse_support = self.query_one("#mouse", Switch).value
             config.attack.default_rate = int(self.query_one("#default_rate", Input).value)

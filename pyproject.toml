@@ -1,0 +1,121 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ddos-toolkit"
+version = "1.1.0.dev0"
+description = "Context-aware, observer-verified stress and defensive security testing"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "erkanrzgc" }]
+keywords = ["ddos", "stress-testing", "load-testing", "security", "network"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: System Administrators",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: System :: Networking",
+  "Topic :: System :: Systems Administration",
+]
+dependencies = [
+  "aiohttp>=3.9.0",
+  "click>=8.1.0",
+  "orjson>=3.9.0",
+  "pydantic>=2.5.0",
+  "pydantic-settings>=2.1.0",
+  "pyyaml>=6.0",
+  "rich>=13.7.0",
+  "scapy>=2.5.0",
+  "structlog>=24.1.0",
+  "textual>=0.52.0",
+  "uvloop>=0.19.0; sys_platform != 'win32'",
+]
+
+[project.optional-dependencies]
+stress = ["httpx[http2]>=0.27.0"]
+fast = []  # reserved for the optional native accelerator
+dev = [
+  "bandit[toml]>=1.7.7",
+  "build>=1.2.1",
+  "mypy>=1.10",
+  "pip-audit>=2.7",
+  "pre-commit>=3.7",
+  "pytest>=8.0",
+  "pytest-asyncio>=0.23",
+  "pytest-cov>=5.0",
+  "ruff>=0.5",
+  "twine>=5.0",
+]
+
+[project.scripts]
+ddos = "ddos:cli"
+
+[project.urls]
+Homepage = "https://github.com/erkanrzgc/distributed-denial-of-service"
+Issues = "https://github.com/erkanrzgc/distributed-denial-of-service/issues"
+
+[tool.setuptools]
+py-modules = ["ddos"]
+
+[tool.setuptools.packages.find]
+include = ["attack*", "core*", "defense*", "detection*", "observer*", "ui*", "utils*", "lab*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.coverage.run]
+source = ["attack", "core", "defense", "detection", "observer", "utils"]
+branch = true
+omit = ["tests/*", "ui/*", "lab/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 50
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+exclude = [".git", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", "build", "dist"]
+src = ["attack", "core", "defense", "detection", "observer", "ui", "utils", "lab", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+ignore = ["E501", "B008", "SIM105"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011"]
+"lab/*" = ["S101"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["attack", "core", "defense", "detection", "observer", "ui", "utils", "lab"]
+
+[tool.mypy]
+python_version = "3.11"
+check_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = false
+ignore_missing_imports = true
+exclude = "(?x)(^build/|^dist/|\\.mypy_cache/)"
+
+[[tool.mypy.overrides]]
+module = ["scapy.*", "uvloop.*", "rich.*", "textual.*", "netifaces.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["ui.*"]
+disable_error_code = ["attr-defined"]
+
+[tool.bandit]
+exclude_dirs = ["tests", ".git", "build", "dist"]
+skips = ["B101", "B311"]
