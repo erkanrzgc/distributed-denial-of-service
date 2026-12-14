@@ -332,7 +332,7 @@ async def _connection_loop(ctx: WorkerContext, connection_index: int, rate: Work
             except (ConnectionResetError, BrokenPipeError):
                 ctx.errors[idx * ERROR_SLOTS + _error_slot("reset")] += 1
                 await close()
-            except (asyncio.IncompleteReadError, ValueError):
+            except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, ValueError):
                 ctx.errors[idx * ERROR_SLOTS + _error_slot("parse")] += 1
                 await close()
             except OSError:
