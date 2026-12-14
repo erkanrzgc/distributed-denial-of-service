@@ -4,7 +4,7 @@
 
 If you discover a security vulnerability within this project, please **do not** open a public issue.
 
-Instead, send an email to the maintainers. We will respond within 48 hours and work with you on a coordinated disclosure timeline.
+Open a private GitHub security advisory on the repository. We will respond within 48 hours and work with you on a coordinated disclosure timeline.
 
 ## Scope
 
@@ -25,8 +25,17 @@ This project is an **educational and defensive security toolkit**. It is designe
 
 | Version | Supported          |
 |---------|--------------------|
+| 1.1.x   | :white_check_mark: |
 | 1.0.x   | :white_check_mark: |
 | < 1.0   | :x:                |
+
+## Deployment notes
+
+- Distributed agents use a bearer token; TLS-terminate the master.
+- Production observers should use mTLS; the lab uses plain HTTP inside an isolated network.
+- The report database and config file may contain target metadata and secrets
+  (webhook URLs). Config is written with mode 0600; keep the DB private.
+- Firewall integration is best-effort and never touches host sysctls.
 
 ## Responsible Disclosure
 

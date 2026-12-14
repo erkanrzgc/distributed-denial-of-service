@@ -73,6 +73,7 @@ class ReverseProxy(BaseDefender):
         backend_timeout: float = 30.0,
         throttle_delay: float = 0.05,
         challenge_mode: str = "header",
+        data_guard_mode: str = "detect",
         **kwargs: Any,
     ) -> None:
         host, port_text = listen.rsplit(":", 1) if ":" in listen else (listen, "8080")
@@ -84,6 +85,7 @@ class ReverseProxy(BaseDefender):
         self._throttle_delay = max(0.0, throttle_delay)
         self._observer_url = observer_url.rstrip("/") if observer_url else None
         self._data_guard._max_body_size = max_body_size
+        self._data_guard._mode = data_guard_mode
         self._rate_limiter.configure(rate_limit, rate_window, block_duration)
         self._traffic_shaper._burst_threshold = burst_threshold
         self._traffic_shaper._window_size = max(1, int(rate_window))

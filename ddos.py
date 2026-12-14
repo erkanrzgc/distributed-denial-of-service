@@ -21,6 +21,7 @@ def _target_registry(path: str | None = None):
 
 
 @click.group(invoke_without_command=True)
+@click.version_option("1.1.0.dev0", prog_name="ddos")
 @click.option("--tui/--no-tui", default=True, help="Launch Text User Interface (default)")
 @click.option("--log-level", default="INFO", help="Log level")
 @click.pass_context
@@ -33,6 +34,57 @@ def cli(ctx: click.Context, tui: bool, log_level: str) -> None:
 
         run_tui()
         return
+
+
+@cli.command("demo")
+@click.option("--rate", "-r", default=1000, type=int)
+@click.option("--concurrent", "-c", default=100)
+@click.option("--duration", "-d", default="5s")
+def demo_cmd(rate: int, concurrent: int, duration: str) -> None:
+    """Run a self-contained stress demo against a local HTTP server."""
+    from aiohttp import web
+
+    from core.session import Session
+    from engines.http import HttpJob, run_job
+
+    async def run() -> int:
+        async def handler(request: web.Request) -> web.Response:
+            return web.Response(text="ok")
+
+        app = web.Application()
+        app.router.add_get("/", handler)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        from typing import Any, cast
+
+        server = cast(Any, site._server)
+        assert server is not None and server.sockets
+        port = server.sockets[0].getsockname()[1]
+        session = Session(module="demo", target=f"http://127.0.0.1:{port}")
+        session.start()
+        try:
+            job = HttpJob(
+                url=f"http://127.0.0.1:{port}",
+                rate=rate,
+                concurrent=concurrent,
+                workers=2,
+                duration=parse_duration(duration) or 5.0,
+            )
+            await run_job(session, job)
+        finally:
+            await runner.cleanup()
+        histogram = session._latency_hist
+        elapsed = max(0.001, session.duration)
+        click.echo(
+            f"demo: {session.stats.passed_count} ok, {session.stats.errors} errors, "
+            f"{session.stats.passed_count / elapsed:.0f} RPS, "
+            f"p95={histogram.pct(95) if histogram else 0:.1f}ms"
+        )
+        return 0 if session.stats.errors == 0 and session.stats.passed_count else 2
+
+    raise click.exceptions.Exit(asyncio.run(run()))
 
 
 @cli.group()
@@ -64,6 +116,7 @@ def attack() -> None:
 @click.option("--insecure", is_flag=True, help="Disable TLS verification")
 @click.option("--http2", is_flag=True, help="Use HTTP/2 (needs the stress extra)")
 @click.option("--allow-public", is_flag=True, help="Allow a direct target outside a manifest")
+@click.option("--dry-run", is_flag=True, help="Validate and print the plan without sending")
 def http_flood_cmd(
     target: str,
     port: int,
@@ -83,6 +136,7 @@ def http_flood_cmd(
     insecure: bool,
     http2: bool,
     allow_public: bool,
+    dry_run: bool,
     assert_p95: float,
     assert_error_rate: float,
     assert_min_rps: float,
@@ -113,6 +167,7 @@ def http_flood_cmd(
         verify_tls=not insecure,
         http2=http2,
         allow_public=allow_public,
+        dry_run=dry_run,
     )
 
 
@@ -125,6 +180,7 @@ def http_flood_cmd(
 @click.option("--batch", default=0, type=int, help="Packets per sendmmsg batch (0=auto)")
 @click.option("--threads", "-n", default=10, type=int, help="Worker processes")
 @click.option("--allow-public", is_flag=True, help="Allow a direct target outside a manifest")
+@click.option("--dry-run", is_flag=True, help="Validate and print the plan without sending")
 def syn_flood_cmd(
     target: str,
     port: int,
@@ -134,6 +190,7 @@ def syn_flood_cmd(
     batch: int,
     threads: int,
     allow_public: bool,
+    dry_run: bool,
 ) -> None:
     from attack.syn_flood import SYNFloodAttack
 
@@ -147,6 +204,7 @@ def syn_flood_cmd(
         batch=batch,
         threads=threads,
         allow_public=allow_public,
+        dry_run=dry_run,
     )
 
 
@@ -160,6 +218,7 @@ def syn_flood_cmd(
 @click.option("--batch", default=0, type=int, help="Packets per sendmmsg batch (0=auto)")
 @click.option("--threads", "-n", default=10, type=int, help="Worker processes")
 @click.option("--allow-public", is_flag=True, help="Allow a direct target outside a manifest")
+@click.option("--dry-run", is_flag=True, help="Validate and print the plan without sending")
 def udp_flood_cmd(
     target: str,
     port: int,
@@ -170,6 +229,7 @@ def udp_flood_cmd(
     batch: int,
     threads: int,
     allow_public: bool,
+    dry_run: bool,
 ) -> None:
     from attack.udp_flood import UDPFloodAttack
 
@@ -184,6 +244,7 @@ def udp_flood_cmd(
         batch=batch,
         threads=threads,
         allow_public=allow_public,
+        dry_run=dry_run,
     )
 
 
@@ -216,6 +277,7 @@ def layer7_cmd(target: str, concurrent: int, rate: int) -> None:
 @click.option("--source-ip", help="Explicit owned source address when spoofing")
 @click.option("--threads", "-n", default=10, type=int, help="Worker processes")
 @click.option("--allow-public", is_flag=True, help="Allow a direct target outside a manifest")
+@click.option("--dry-run", is_flag=True, help="Validate and print the plan without sending")
 def icmp_flood_cmd(
     target: str,
     rate: int,
@@ -224,6 +286,7 @@ def icmp_flood_cmd(
     source_ip: str | None,
     threads: int,
     allow_public: bool,
+    dry_run: bool,
 ) -> None:
     from attack.icmp_flood import ICMPFloodAttack
 
@@ -236,6 +299,7 @@ def icmp_flood_cmd(
         source_ip=source_ip,
         threads=threads,
         allow_public=allow_public,
+        dry_run=dry_run,
     )
 
 
@@ -245,7 +309,8 @@ def icmp_flood_cmd(
 @click.option("--service", "-s", default="dns", type=click.Choice(["dns", "ntp", "memcached", "ssdp"]))
 @click.option("--rate", default=100, type=int)
 @click.option("--allow-public", is_flag=True, help="Allow a public reflector/victim outside a manifest")
-def amp_cmd(target: str, reflector: str, service: str, rate: int, allow_public: bool) -> None:
+@click.option("--dry-run", is_flag=True, help="Validate and print the plan without sending")
+def amp_cmd(target: str, reflector: str, service: str, rate: int, allow_public: bool, dry_run: bool) -> None:
     from attack.amplification import AmplificationAttack
 
     svc_ports = {"dns": 53, "ntp": 123, "memcached": 11211, "ssdp": 1900}
@@ -258,6 +323,7 @@ def amp_cmd(target: str, reflector: str, service: str, rate: int, allow_public: 
         rate=rate,
         spoof_src=target,
         allow_public=allow_public,
+        dry_run=dry_run,
     )
 
 
@@ -271,7 +337,8 @@ def defend() -> None:
 @click.option("--backend", "-b", default="http://localhost:3000")
 @click.option("--rate-limit", "-r", default=100, type=int)
 @click.option("--observer", help="Observer base URL for run-correlated decisions")
-def proxy_cmd(listen: str, backend: str, rate_limit: int, observer: str | None) -> None:
+@click.option("--data-guard-block", is_flag=True, help="Block instead of only reporting PII")
+def proxy_cmd(listen: str, backend: str, rate_limit: int, observer: str | None, data_guard_block: bool) -> None:
     from defense.reverse_proxy import ReverseProxy
 
     _run_defense(
@@ -281,6 +348,7 @@ def proxy_cmd(listen: str, backend: str, rate_limit: int, observer: str | None) 
         backend=backend,
         rate_limit=rate_limit,
         observer_url=observer,
+        data_guard_mode="block" if data_guard_block else "detect",
     )
 
 
@@ -330,6 +398,7 @@ def stress() -> None:
 @click.option("--insecure", is_flag=True, help="Disable TLS verification")
 @click.option("--http2", is_flag=True, help="Use HTTP/2 (needs the stress extra)")
 @click.option("--allow-public", is_flag=True, help="Allow a direct target outside a manifest")
+@click.option("--dry-run", is_flag=True, help="Validate and print the plan without sending")
 @click.option("--assert-p95", default=0.0, type=float, help="Fail if p95 latency exceeds this (ms)")
 @click.option("--assert-error-rate", default=0.0, type=float, help="Fail if error rate exceeds this (percent)")
 @click.option("--assert-min-rps", default=0.0, type=float, help="Fail if achieved RPS is below this")
@@ -351,6 +420,7 @@ def stress_http(
     insecure: bool,
     http2: bool,
     allow_public: bool,
+    dry_run: bool,
     assert_p95: float,
     assert_error_rate: float,
     assert_min_rps: float,
@@ -380,6 +450,7 @@ def stress_http(
         verify_tls=not insecure,
         http2=http2,
         allow_public=allow_public,
+        dry_run=dry_run,
         _assertions={
             "p95": assert_p95,
             "error_rate": assert_error_rate,
@@ -822,7 +893,7 @@ def parse_ramp(s: str) -> tuple[int, int, float]:
         return (0, 0, 0)
 
 
-def _run_attack(cls, target: str, *, allow_public: bool = False, **kwargs):
+def _run_attack(cls, target: str, *, allow_public: bool = False, dry_run: bool = False, **kwargs):
     from core.scenarios import ScenarioRunner
     from core.targets import TargetLimits, TargetRegistry, make_ephemeral_lab_target
 
@@ -874,6 +945,23 @@ def _run_attack(cls, target: str, *, allow_public: bool = False, **kwargs):
             click.echo(f"public target resolved: {', '.join(public)} (outside manifest guard)", err=True)
         registry_ = TargetRegistry([ephemeral])
         target_id = ephemeral.id
+
+    if dry_run:
+        validation = registry_.validate(target_id, profile)
+        click.echo(f"plan: {cls.name} -> {target} (profile {profile})")
+        click.echo(f"resolved: {', '.join(validation.resolved_addresses) or 'n/a'}")
+        click.echo(f"rate={kwargs.get('rate', '?')} duration={kwargs.get('duration', '?')}s")
+        workers = kwargs.get("threads") or kwargs.get("workers")
+        if workers:
+            click.echo(f"workers={workers}")
+        click.echo(f"limits: {registry_.get(target_id).limits}")
+        if cls.name in {"syn_flood", "udp_flood", "icmp_flood", "amplification"}:
+            from utils.packet import PacketCrafter
+
+            ok, reason = PacketCrafter.ensure_privileges()
+            click.echo("raw: ok" if ok else f"raw: {reason}")
+        click.echo("dry run; no traffic sent")
+        return
 
     try:
         result = asyncio.run(
