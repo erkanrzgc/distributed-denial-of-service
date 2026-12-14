@@ -127,6 +127,7 @@ class Agent:
                         workers=2,
                         max_packets=int(job.get("max_requests") or 0),
                         duration=float(job.get("duration") or 0),
+                        qname=str(settings.get("qname") or ""),
                     )
                 else:
                     host, port = target, int(settings.get("port") or 0)
