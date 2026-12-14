@@ -65,7 +65,7 @@ Issues = "https://github.com/erkanrzgc/distributed-denial-of-service/issues"
 py-modules = ["ddos"]
 
 [tool.setuptools.packages.find]
-include = ["attack*", "core*", "defense*", "detection*", "observer*", "ui*", "utils*", "lab*"]
+include = ["attack*", "core*", "defense*", "detection*", "engines*", "observer*", "ui*", "utils*", "lab*", "bench*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -97,7 +97,7 @@ ignore = ["E501", "B008", "SIM105"]
 "lab/*" = ["S101"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["attack", "core", "defense", "detection", "observer", "ui", "utils", "lab"]
+known-first-party = ["attack", "core", "defense", "detection", "engines", "observer", "ui", "utils", "lab"]
 
 [tool.mypy]
 python_version = "3.11"

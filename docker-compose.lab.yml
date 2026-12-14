@@ -18,6 +18,15 @@ services:
     read_only: true
     tmpfs: [/tmp]
 
+  observer-udp:
+    build: {context: ., dockerfile: Dockerfile.lab}
+    entrypoint: ["python3", "-m", "observer.server", "--insecure-lab", "--port", "9080"]
+    network_mode: "service:udp-receiver"
+    pid: "service:udp-receiver"
+    depends_on: [udp-receiver]
+    read_only: true
+    tmpfs: [/tmp]
+
   reverse-proxy:
     build: {context: ., dockerfile: Dockerfile.lab}
     command: ["defend", "proxy", "--listen", "0.0.0.0:8080", "--backend", "http://target-web:8080", "--rate-limit", "20", "--observer", "http://observer:9080"]
@@ -28,22 +37,22 @@ services:
 
   tcp-receiver:
     build: {context: ., dockerfile: Dockerfile.lab}
-    entrypoint: ["python3", "lab/network_service.py", "tcp", "--port", "8082"]
+    entrypoint: ["python3", "lab/network_service.py", "tcp", "--port", "8082", "--stats-port", "8090"]
     networks: {labnet: {ipv4_address: 172.30.0.20}}
 
   udp-receiver:
     build: {context: ., dockerfile: Dockerfile.lab}
-    entrypoint: ["python3", "lab/network_service.py", "udp", "--port", "9999"]
+    entrypoint: ["python3", "lab/network_service.py", "udp", "--port", "9999", "--stats-port", "8091"]
     networks: {labnet: {ipv4_address: 172.30.0.21}}
 
   dns-reflector:
     build: {context: ., dockerfile: Dockerfile.lab}
-    entrypoint: ["python3", "lab/network_service.py", "reflector", "--port", "5353"]
+    entrypoint: ["python3", "lab/network_service.py", "reflector", "--port", "5353", "--stats-port", "8092"]
     networks: {labnet: {ipv4_address: 172.30.0.22}}
 
   ntp-reflector:
     build: {context: ., dockerfile: Dockerfile.lab}
-    entrypoint: ["python3", "lab/network_service.py", "reflector", "--port", "5123"]
+    entrypoint: ["python3", "lab/network_service.py", "reflector", "--port", "5123", "--stats-port", "8093"]
     networks: {labnet: {ipv4_address: 172.30.0.23}}
 
   webhook:

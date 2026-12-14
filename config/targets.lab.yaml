@@ -6,7 +6,7 @@ targets:
     domains: [target-web]
     allowed_cidrs: [172.30.0.0/24]
     observer: {url: http://observer:9080, mtls: false}
-    allowed_vectors: [http, layer7, slowloris, slow_read]
+    allowed_vectors: [http, layer7, slowloris, slow_read, syn_flood, icmp_flood]
     health: {url: http://target-web:8080/health, expected_statuses: [200], interval: 0.5}
     limits:
       max_rps: 100
@@ -17,10 +17,10 @@ targets:
       error_budget_percent: 5
   lab-udp:
     profile: lab
-    url: udp-receiver
+    url: udp-receiver:9999
     domains: [udp-receiver]
     allowed_cidrs: [172.30.0.0/24]
-    observer: {url: http://observer:9080, mtls: false}
+    observer: {url: http://udp-receiver:9080, mtls: false}
     allowed_vectors: [udp_flood]
     health: {enabled: false}
     limits: {max_rps: 100, max_concurrency: 5, max_duration: 10, max_packets: 500}
@@ -29,9 +29,13 @@ targets:
     url: udp-receiver
     domains: [udp-receiver]
     allowed_cidrs: [172.30.0.0/24]
-    observer: {url: http://observer:9080, mtls: false}
+    observer: {url: http://udp-receiver:9080, mtls: false}
     allowed_vectors: [amplification]
     closed_topology: true
     reflectors: [dns-reflector, ntp-reflector]
+    labels:
+      reflector_service: dns
+      reflector_port_dns: "5353"
+      reflector_port_ntp: "5123"
     health: {enabled: false}
     limits: {max_rps: 20, max_concurrency: 2, max_duration: 5, max_packets: 100}

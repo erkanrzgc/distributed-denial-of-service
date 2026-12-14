@@ -139,6 +139,8 @@ class SafetyGate:
 
         if vector == "amplification" or bool(params.get("spoof")):
             reflector = params.get("reflector_ip") or params.get("reflector")
+            if not reflector and target.reflectors:
+                reflector = target.reflectors[0]
             if not target.closed_topology or not reflector or reflector not in target.reflectors:
                 checks["closed_topology"] = False
                 errors.append("spoof/reflection endpoint is not an owned reflector in the closed topology")
@@ -269,6 +271,14 @@ class ScenarioRunner:
         if vector == "amplification":
             endpoint_host = urlparse(endpoint if "://" in endpoint else f"//{endpoint}").hostname
             module_params["spoof_src"] = endpoint_host or endpoint
+            reflector = str(module_params.get("reflector_ip") or (target.reflectors[0] if target.reflectors else ""))
+            if reflector:
+                module_params.setdefault("reflector_ip", reflector)
+                service = module_params.get("service") or target.labels.get("reflector_service", "dns")
+                module_params.setdefault("service", service)
+                labeled_port = target.labels.get(f"reflector_port_{service}")
+                if labeled_port:
+                    module_params.setdefault("reflector_port", int(labeled_port))
         result["status"] = "running"
         self.store.save_run(result)
         started = time.monotonic()

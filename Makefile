@@ -32,7 +32,7 @@ build:
 	$(PYTHON) -m twine check dist/*
 
 lab-up:
-	$(COMPOSE) -f docker-compose.lab.yml up -d target-web observer reverse-proxy \
+	$(COMPOSE) -f docker-compose.lab.yml up -d target-web observer observer-udp reverse-proxy \
 		tcp-receiver udp-receiver dns-reflector ntp-reflector webhook
 
 lab-down:
@@ -44,7 +44,7 @@ lab-smoke:
 		--concurrent 5 --duration 5s --requests 100 --manifest $(MANIFEST)
 
 bench:
-	$(PYTHON) -m bench.run
+	$(COMPOSE) -f docker-compose.lab.yml --profile tools run --rm --entrypoint python3 runner -m bench.run
 
 clean:
 	rm -rf build dist .pytest_cache .mypy_cache .ruff_cache *.egg-info

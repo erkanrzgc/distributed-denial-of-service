@@ -62,7 +62,7 @@ jobs:
       - run: docker build -f Dockerfile.lab -t ddos-lab:ci .
       - name: Lab smoke (privileged runner, internal network)
         run: |
-          docker compose -f docker-compose.lab.yml up -d target-web observer \
+          docker compose -f docker-compose.lab.yml up -d target-web observer observer-udp \
             tcp-receiver udp-receiver dns-reflector ntp-reflector webhook
           docker compose -f docker-compose.lab.yml --profile tools run --rm runner \
             scenario run http --target lab-web --profile lab --rate 20 \

@@ -1,4 +1,5 @@
 import asyncio
+import socket
 import time
 from typing import Any, cast
 
@@ -203,20 +204,35 @@ async def test_http_request_limit_is_exact_and_rate_is_global():
     assert elapsed >= 0.30
 
 
-@pytest.mark.asyncio
-async def test_icmp_source_is_not_spoofed_by_default(monkeypatch):
-    sources: list[str | None] = []
-    monkeypatch.setattr(PacketCrafter, "PACKET_AVAILABLE", True)
-    monkeypatch.setattr(
-        PacketCrafter,
-        "craft_icmp",
-        staticmethod(_craft_icmp_recorder(sources)),
+def test_icmp_source_is_not_spoofed_by_default():
+    from engines.packet.sinks import RawSink, SinkConfig
+
+    config = SinkConfig(
+        vector="icmp",
+        target_ip="127.0.0.1",
+        port=0,
+        source_ip=None,
+        spoof=False,
+        payload_size=8,
+        pool_size=2,
+        batch=1,
+        seed=1,
     )
-    monkeypatch.setattr(PacketCrafter, "send_raw", staticmethod(lambda packet: True))
+    packet = RawSink(config)._build_frame()
+    assert socket.inet_ntoa(packet[12:16]) == "127.0.0.1"
+
+    config.spoof = True
+    config.target_ip = "10.1.2.3"
+    packet = RawSink(config)._build_frame()
+    assert socket.inet_ntoa(packet[12:16]).startswith("10.1.2.")
+
+
+@pytest.mark.skipif(not PacketCrafter.ensure_privileges()[0], reason="raw packet send needs CAP_NET_RAW")
+@pytest.mark.asyncio
+async def test_icmp_engine_sends_to_loopback():
     session = Session(module="icmp_flood", target="127.0.0.1")
-    await ICMPFloodAttack(session, None).start(target="127.0.0.1", rate=100, threads=1, max_packets=1)
-    assert sources == [None]
-    assert session.stats.packets_local_sent == 1
+    await ICMPFloodAttack(session, None).start(target="127.0.0.1", rate=100, threads=1, max_packets=2)
+    assert session.stats.packets_local_sent >= 1
 
 
 @pytest.mark.asyncio

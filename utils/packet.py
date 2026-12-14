@@ -34,6 +34,8 @@ class PacketCrafter:
     Raw: ClassVar[Any] = None
     Ether: ClassVar[Any] = None
     _socket: ClassVar[Any] = None
+    _privilege: ClassVar[tuple[bool, str] | None] = None
+    LAST_ERROR: ClassVar[str] = ""
 
     @classmethod
     def init(cls) -> None:
@@ -104,14 +106,36 @@ class PacketCrafter:
             return None
 
     @classmethod
+    def ensure_privileges(cls) -> tuple[bool, str]:
+        """Probe raw send capability once and return (ok, guidance)."""
+        if cls._privilege is not None:
+            return cls._privilege
+        if not cls.PACKET_AVAILABLE:
+            cls._privilege = (False, "scapy is not installed; install with: pip install scapy")
+            return cls._privilege
+        probe = cls.craft_icmp(None, "127.0.0.1", 0)
+        if probe and cls.send_raw(probe):
+            cls._privilege = (True, "raw packet send is available")
+            return cls._privilege
+        hint = (
+            "raw sockets need root or CAP_NET_RAW; run the python interpreter with: "
+            "sudo setcap cap_net_raw,cap_net_admin=eip $(readlink -f $(command -v python3))"
+        )
+        denied = "permission" in cls.LAST_ERROR.lower() or "operation not permitted" in cls.LAST_ERROR.lower()
+        cls._privilege = (False, hint if denied or not cls.LAST_ERROR else cls.LAST_ERROR)
+        return cls._privilege
+
+    @classmethod
     def send_raw(cls, pkt: bytes) -> bool:
         if not cls.PACKET_AVAILABLE:
+            cls.LAST_ERROR = "scapy is not installed"
             return False
         try:
             cls.socket().send(cls.IP(pkt))
             return True
         except Exception as e:
-            logger.debug("packet_send_failed", error=str(e))
+            cls.LAST_ERROR = f"{type(e).__name__}: {e}"
+            logger.debug("packet_send_failed", error=cls.LAST_ERROR)
             return False
 
     @classmethod

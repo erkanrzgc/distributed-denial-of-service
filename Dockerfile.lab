@@ -1,16 +1,20 @@
 FROM python:3.11-slim
 
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
 WORKDIR /workspace
-COPY requirements.txt setup.py ./
+COPY pyproject.toml README.md ddos.py ./
 COPY attack ./attack
 COPY core ./core
 COPY defense ./defense
 COPY detection ./detection
+COPY engines ./engines
 COPY observer ./observer
 COPY ui ./ui
 COPY utils ./utils
-COPY ddos.py README.md ./
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir .
+COPY bench ./bench
 COPY config ./config
 COPY lab ./lab
 

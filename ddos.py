@@ -76,11 +76,24 @@ def http_flood_cmd(
 @click.option("--port", "-p", default=443, type=int)
 @click.option("--rate", "-r", default=1000, type=int)
 @click.option("--spoof/--no-spoof", default=False)
-@click.option("--threads", "-n", default=10, type=int)
-def syn_flood_cmd(target: str, port: int, rate: int, spoof: bool, threads: int) -> None:
+@click.option("--source-ip", help="Source address used with --spoof")
+@click.option("--batch", default=0, type=int, help="Packets per sendmmsg batch (0=auto)")
+@click.option("--threads", "-n", default=10, type=int, help="Worker processes")
+def syn_flood_cmd(
+    target: str, port: int, rate: int, spoof: bool, source_ip: str | None, batch: int, threads: int
+) -> None:
     from attack.syn_flood import SYNFloodAttack
 
-    _run_attack(SYNFloodAttack, target, port=port, rate=rate, spoof=spoof, threads=threads)
+    _run_attack(
+        SYNFloodAttack,
+        target,
+        port=port,
+        rate=rate,
+        spoof=spoof,
+        source_ip=source_ip,
+        batch=batch,
+        threads=threads,
+    )
 
 
 @attack.command("udp-flood")
@@ -89,10 +102,32 @@ def syn_flood_cmd(target: str, port: int, rate: int, spoof: bool, threads: int) 
 @click.option("--rate", "-r", default=1000, type=int)
 @click.option("--packet-size", "-s", default=512, type=int)
 @click.option("--spoof/--no-spoof", default=False)
-def udp_flood_cmd(target: str, port: int, rate: int, packet_size: int, spoof: bool) -> None:
+@click.option("--source-ip", help="Source address used with --spoof")
+@click.option("--batch", default=0, type=int, help="Packets per sendmmsg batch (0=auto)")
+@click.option("--threads", "-n", default=10, type=int, help="Worker processes")
+def udp_flood_cmd(
+    target: str,
+    port: int,
+    rate: int,
+    packet_size: int,
+    spoof: bool,
+    source_ip: str | None,
+    batch: int,
+    threads: int,
+) -> None:
     from attack.udp_flood import UDPFloodAttack
 
-    _run_attack(UDPFloodAttack, target, port=port, rate=rate, packet_size=packet_size, spoof=spoof)
+    _run_attack(
+        UDPFloodAttack,
+        target,
+        port=port,
+        rate=rate,
+        packet_size=packet_size,
+        spoof=spoof,
+        source_ip=source_ip,
+        batch=batch,
+        threads=threads,
+    )
 
 
 @attack.command("slowloris")
@@ -120,10 +155,21 @@ def layer7_cmd(target: str, concurrent: int, rate: int) -> None:
 @click.option("--target", "-t", required=True)
 @click.option("--rate", "-r", default=1000, type=int)
 @click.option("--packet-size", "-s", default=64, type=int)
-def icmp_flood_cmd(target: str, rate: int, packet_size: int) -> None:
+@click.option("--spoof/--no-spoof", default=False)
+@click.option("--source-ip", help="Explicit owned source address when spoofing")
+@click.option("--threads", "-n", default=10, type=int, help="Worker processes")
+def icmp_flood_cmd(target: str, rate: int, packet_size: int, spoof: bool, source_ip: str | None, threads: int) -> None:
     from attack.icmp_flood import ICMPFloodAttack
 
-    _run_attack(ICMPFloodAttack, target, rate=rate, packet_size=packet_size)
+    _run_attack(
+        ICMPFloodAttack,
+        target,
+        rate=rate,
+        packet_size=packet_size,
+        spoof=spoof,
+        source_ip=source_ip,
+        threads=threads,
+    )
 
 
 @attack.command("amplification")
@@ -291,37 +337,63 @@ def target_approve_cmd(target_id: str, profile: str, ttl: float, manifest: str |
     click.echo("This approval is single-use; do not store it in the repository.", err=True)
 
 
-@cli.command("doctor")
-@click.option("--manifest", type=click.Path(exists=True, dir_okay=False))
-def doctor_cmd(manifest: str | None) -> None:
+def _selftest_checks(manifest: str | None) -> list[tuple[str, bool, bool, str]]:
+    """Return (name, ok, required, detail) diagnostics."""
     from core.report_store import ReportStore
+    from utils.packet import PacketCrafter
 
-    checks: list[tuple[str, bool, str]] = []
-    checks.append(("python", sys.version_info >= (3, 11), platform.python_version()))
+    checks: list[tuple[str, bool, bool, str]] = []
+    python_ok = sys.version_info >= (3, 11)
+    checks.append(("python", python_ok, True, platform.python_version()))
     try:
         store = ReportStore()
-        checks.append(("sqlite", True, str(store.path)))
+        checks.append(("sqlite", True, True, str(store.path)))
     except OSError as exc:
-        checks.append(("sqlite", False, str(exc)))
+        checks.append(("sqlite", False, True, str(exc)))
     try:
         registry_ = _target_registry(manifest)
-        checks.append(("targets", bool(registry_.targets), str(registry_.source)))
+        has_targets = bool(registry_.targets)
+        checks.append(("targets", has_targets, manifest is not None, str(registry_.source)))
     except Exception as exc:
-        checks.append(("targets", False, str(exc)))
-    checks.append(
-        ("docker", shutil.which("docker") is not None, shutil.which("docker") or "not installed (lab unavailable)")
-    )
+        checks.append(("targets", False, manifest is not None, str(exc)))
     checks.append(
         (
-            "raw_socket",
-            os.name == "posix" and hasattr(os, "geteuid") and os.geteuid() == 0,
-            "optional; required only in lab L3/L4 containers",
+            "docker",
+            shutil.which("docker") is not None,
+            False,
+            shutil.which("docker") or "not installed (lab unavailable)",
         )
     )
-    for name, ok, detail in checks:
-        click.echo(f"{'PASS' if ok else 'WARN'} {name}: {detail}")
-    if not checks[0][1] or not checks[1][1]:
+    raw_ok, raw_detail = PacketCrafter.ensure_privileges()
+    checks.append(("raw_socket", raw_ok, False, raw_detail if not raw_ok else "CAP_NET_RAW available"))
+    return checks
+
+
+def _emit_checks(checks: list[tuple[str, bool, bool, str]], strict: bool) -> None:
+    for name, ok, required, detail in checks:
+        level = "PASS" if ok else ("FAIL" if required or strict else "WARN")
+        click.echo(f"{level} {name}: {detail}")
+    failed = [item for item in checks if not item[1] and (item[2] or strict)]
+    if failed:
         raise click.exceptions.Exit(1)
+
+
+@cli.command("doctor")
+@click.option("--manifest", type=click.Path(exists=True, dir_okay=False))
+@click.option("--strict", is_flag=True, help="Treat warnings as failures")
+def doctor_cmd(manifest: str | None, strict: bool) -> None:
+    _emit_checks(_selftest_checks(manifest), strict)
+
+
+@cli.command("selftest")
+@click.option("--strict", is_flag=True, help="Treat warnings as failures")
+@click.option("--manifest", type=click.Path(exists=True, dir_okay=False))
+def selftest_cmd(strict: bool, manifest: str | None) -> None:
+    """Verify the local engine, permissions and report store."""
+    checks = _selftest_checks(manifest)
+    if not any(name == "raw_socket" and not ok for name, ok, _r, _d in checks):
+        click.echo("selftest: raw engine ready")
+    _emit_checks(checks, strict)
 
 
 @cli.group("scenario")
@@ -645,7 +717,18 @@ def _run_attack(cls, target: str, **kwargs):
             max_packets=max(1, requested),
         )
         try:
-            ephemeral = make_ephemeral_lab_target("legacy-lab", target, limits)
+            if cls.name == "amplification":
+                from engines.packet import resolve_ipv4
+
+                reflector = str(kwargs.get("reflector_ip") or "")
+                reflector_ip = resolve_ipv4(reflector)
+                ephemeral = make_ephemeral_lab_target("legacy-lab", reflector_ip, limits)
+                victim_ip = resolve_ipv4(target)
+                ephemeral.allowed_cidrs = sorted({*ephemeral.allowed_cidrs, f"{victim_ip}/32", f"{reflector_ip}/32"})
+                ephemeral.closed_topology = True
+                ephemeral.reflectors = [reflector_ip]
+            else:
+                ephemeral = make_ephemeral_lab_target("legacy-lab", target, limits)
         except Exception as exc:
             raise click.ClickException(str(exc)) from exc
         registry_ = TargetRegistry([ephemeral])
@@ -670,6 +753,8 @@ def _run_attack(cls, target: str, **kwargs):
 
     log_path = create_log(target, "scenario", cls.name)
     write_session_summary(log_path, result)
+    if not result.get("pass"):
+        raise click.exceptions.Exit(2)
 
 
 def _print_run_result(result: dict) -> None:
@@ -704,6 +789,8 @@ def _run_defense(cls, name: str, **kwargs):
 
     log_path = create_log("defense://localhost", "defense", name)
     write_session_summary(log_path, result)
+    if not result.get("pass"):
+        raise click.exceptions.Exit(2)
 
 
 def _run_detection(cls, name: str, **kwargs):
