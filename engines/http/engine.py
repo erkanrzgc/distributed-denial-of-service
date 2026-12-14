@@ -560,11 +560,7 @@ async def run_job(session: Any, job: HttpJob) -> dict[str, Any]:
             if job.duration and elapsed >= job.duration:
                 session.stop()
                 break
-            if (
-                job.max_requests
-                and sum(attempts) >= job.max_requests
-                and sum(success) + sum(errors) >= sum(attempts)
-            ):
+            if job.max_requests and sum(attempts) >= job.max_requests and sum(success) + sum(errors) >= sum(attempts):
                 session.stop()
                 break
             if not any(process.is_alive() for process in processes):
