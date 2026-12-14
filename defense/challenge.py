@@ -5,6 +5,7 @@ from typing import Any
 import structlog
 
 from defense.base import BaseDefender
+from defense.decision import Decision, DecisionAction, RequestContext
 from utils.crypto import ProofOfWorkChallenge
 
 logger = structlog.get_logger(__name__)
@@ -19,6 +20,9 @@ class ChallengeDefender(BaseDefender):
         self._pending_challenges: dict[str, ProofOfWorkChallenge] = {}
         self._verified_ips: dict[str, float] = {}
         self._stats = {"challenges_sent": 0, "challenges_passed": 0, "challenges_failed": 0}
+        self._difficulty = 4
+        self._challenge_ttl = 300
+        self._grace_period = 600
 
     async def run(
         self,
@@ -90,3 +94,12 @@ class ChallengeDefender(BaseDefender):
             "pending": len(self._pending_challenges),
             "verified": len(self._verified_ips),
         }
+
+    def decide(self, context: RequestContext) -> Decision:
+        if not context.metadata.get("challenge_required"):
+            return Decision(DecisionAction.ALLOW, self.name)
+        solution = context.headers.get("X-DDoS-Challenge-Solution")
+        if solution and self.verify_solution(context.client_ip, solution).get("verified"):
+            return Decision(DecisionAction.ALLOW, self.name, "verified")
+        challenge = self.challenge_ip(context.client_ip)
+        return Decision(DecisionAction.CHALLENGE, self.name, "proof_of_work", status=401, details=challenge)

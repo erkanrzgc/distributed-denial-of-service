@@ -4,8 +4,7 @@ from typing import Any, Optional, Type
 
 import structlog
 
-from core.config import get_config
-from core.events import EventBus, EventType, event_bus
+from core.events import EventBus, EventType
 from core.session import Session, SessionManager
 
 logger = structlog.get_logger(__name__)

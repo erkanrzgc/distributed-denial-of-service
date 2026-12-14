@@ -5,6 +5,7 @@ from typing import Any, Optional
 import structlog
 
 from detection.base import BaseDetector
+from core.events import EventType, event_bus
 
 logger = structlog.get_logger(__name__)
 
@@ -59,7 +60,7 @@ class EntropyAnalyzer(BaseDetector):
         self._dst_entropy_history.append(dst_entropy)
         self._payload_entropy_history.append(payload_entropy)
 
-        result = {
+        result: dict[str, Any] = {
             "src_entropy": round(src_entropy, 3),
             "dst_entropy": round(dst_entropy, 3),
             "payload_entropy": round(payload_entropy, 3),
@@ -85,6 +86,14 @@ class EntropyAnalyzer(BaseDetector):
             packets_sent=self._stats["checks"],
             rate_hits=len(result["alerts"]),
         )
+
+        if result["alerts"]:
+            (self.event_bus or event_bus).publish_sync(
+                EventType.DETECT_ENTROPY,
+                event="entropy",
+                run_id=self.session.session_id,
+                alerts=result["alerts"],
+            )
 
         return result
 

@@ -1,6 +1,6 @@
 import asyncio
 import time
-from collections import defaultdict, deque
+from collections import deque
 from statistics import mean, stdev
 from typing import Any, Optional
 
@@ -24,6 +24,10 @@ class AnomalyDetector(BaseDetector):
         self._recent_metrics: deque[dict] = deque(maxlen=300)
         self._alerts: deque[dict] = deque(maxlen=100)
         self._anomaly_count = 0
+        self._baseline_duration = 60
+        self._anomaly_threshold = 2.5
+        self._sensitivity = 1.5
+        self._baseline_min_samples = 10
 
     async def run(
         self,
@@ -36,21 +40,19 @@ class AnomalyDetector(BaseDetector):
         self._anomaly_threshold = anomaly_threshold
         self._sensitivity = sensitivity
         logger.info("anomaly_detector_started", baseline_duration=baseline_duration)
+        bus = self.event_bus or event_bus
+        bus.subscribe(EventType.TRAFFIC_SAMPLE, self._on_traffic_sample)
 
         start_time = time.monotonic()
 
-        while not self.session.is_stopped:
-            await self.session._pause_event.wait()
-
-            if not self._baseline_collected and time.monotonic() - start_time >= baseline_duration:
-                self._build_baseline()
-
-            if self._baseline_collected:
-                metrics = self._get_current_metrics()
-                self._recent_metrics.append(metrics)
-                self._detect_anomalies(metrics)
-
-            await asyncio.sleep(0.5)
+        try:
+            while not self.session.is_stopped:
+                await self.session._pause_event.wait()
+                if not self._baseline_collected and time.monotonic() - start_time >= baseline_duration:
+                    self._build_baseline()
+                await asyncio.sleep(0.25)
+        finally:
+            bus.unsubscribe(EventType.TRAFFIC_SAMPLE, self._on_traffic_sample)
 
     def feed_data(self, packets_per_sec: int, bytes_per_sec: int, connections: int, unique_ips: int) -> None:
         sample = {
@@ -62,9 +64,23 @@ class AnomalyDetector(BaseDetector):
         }
         if not self._baseline_collected:
             self._baseline_samples.append(sample)
+            if len(self._baseline_samples) >= self._baseline_min_samples:
+                self._build_baseline()
+        else:
+            self._recent_metrics.append(sample)
+            self._detect_anomalies(sample)
+
+    def _on_traffic_sample(self, metrics: Optional[dict[str, Any]] = None, **data: Any) -> None:
+        metrics = metrics or data
+        self.feed_data(
+            int(metrics.get("packets_per_sec", 0)),
+            int(metrics.get("bytes_per_sec", 0)),
+            int(metrics.get("connections", 0)),
+            int(metrics.get("unique_ips", 0)),
+        )
 
     def _build_baseline(self) -> None:
-        if len(self._baseline_samples) < 10:
+        if len(self._baseline_samples) < self._baseline_min_samples:
             logger.warning("baseline_insufficient", samples=len(self._baseline_samples))
             return
 
@@ -122,9 +138,10 @@ class AnomalyDetector(BaseDetector):
                 rate_hits=self._anomaly_count,
             )
             logger.warning("anomaly_detected", count=len(anomalies), metrics=[a["metric"] for a in anomalies])
-            event_bus.publish_sync(EventType.DETECT_ANOMALY, event="anomaly",
-                                    count=len(anomalies),
-                                    metrics=[a["metric"] for a in anomalies])
+            bus = self.event_bus or event_bus
+            bus.publish_sync(EventType.DETECT_ANOMALY, event="anomaly",
+                             run_id=self.session.session_id, detected_at=time.time(),
+                             count=len(anomalies), metrics=[a["metric"] for a in anomalies])
 
     def get_alerts(self, limit: int = 20) -> list[dict]:
         return list(self._alerts)[-limit:]

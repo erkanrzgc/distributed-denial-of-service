@@ -6,6 +6,7 @@ from typing import Any
 import structlog
 
 from defense.base import BaseDefender
+from defense.decision import Decision, DecisionAction, RequestContext
 
 logger = structlog.get_logger(__name__)
 
@@ -59,7 +60,9 @@ class RateLimiter(BaseDefender):
         super().__init__(*args, **kwargs)
         self._buckets: dict[str, TokenBucket] = {}
         self._sliding_window = SlidingWindow(max_requests=100, window_secs=60)
-        self._blocked: set[str] = set()
+        self._blocked: dict[str, float] = {}
+        self._rate = 100
+        self._block_duration = 300.0
         self._stats = {"allowed": 0, "blocked": 0, "rate_hits": 0}
 
     async def run(
@@ -86,24 +89,44 @@ class RateLimiter(BaseDefender):
             await asyncio.sleep(0.5)
 
     def check_request(self, client_ip: str) -> dict[str, Any]:
-        if client_ip in self._blocked:
+        now = time.monotonic()
+        blocked_until = self._blocked.get(client_ip, 0)
+        if blocked_until > now:
             self._stats["blocked"] += 1
             return {"allowed": False, "reason": "blocked"}
+        if client_ip in self._blocked:
+            self._blocked.pop(client_ip, None)
+            self._sliding_window.windows.pop(client_ip, None)
 
         if not self._sliding_window.allow(client_ip):
             self._stats["rate_hits"] += 1
             self._stats["blocked"] += 1
-            self._blocked.add(client_ip)
-            asyncio.get_event_loop().call_later(self._block_duration, self._unblock, client_ip)
+            self._blocked[client_ip] = now + self._block_duration
             return {"allowed": False, "reason": "rate_limit"}
 
         self._stats["allowed"] += 1
         return {"allowed": True, "reason": "ok"}
 
     def _unblock(self, ip: str) -> None:
-        self._blocked.discard(ip)
+        self._blocked.pop(ip, None)
+
+    def configure(self, max_rate: int, window_secs: float, block_duration: float) -> None:
+        self._sliding_window = SlidingWindow(max_requests=max_rate, window_secs=window_secs)
+        self._rate = max_rate
+        self._block_duration = block_duration
+
+    def decide(self, context: RequestContext) -> Decision:
+        result = self.check_request(context.client_ip)
+        if result["allowed"]:
+            return Decision(DecisionAction.ALLOW, self.name)
+        return Decision(DecisionAction.BLOCK, self.name, result["reason"], status=429)
 
     def get_stats(self) -> dict[str, Any]:
+        now = time.monotonic()
+        for ip, expires in list(self._blocked.items()):
+            if expires <= now:
+                self._blocked.pop(ip, None)
+                self._sliding_window.windows.pop(ip, None)
         return {
             "allowed": self._stats["allowed"],
             "blocked": self._stats["blocked"],

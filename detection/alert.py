@@ -51,9 +51,12 @@ class AlertSystem(BaseDetector):
         self._smtp_pass = smtp_pass
         self._slack_webhook = slack_webhook
 
-        event_bus.subscribe(EventType.DETECT_ALERT, self._on_alert_event)
-        event_bus.subscribe(EventType.DEFENSE_ALERT, self._on_alert_event)
-        event_bus.subscribe(EventType.DETECT_ANOMALY, self._on_alert_event)
+        bus = self.event_bus or event_bus
+        bus.subscribe(EventType.DETECT_ALERT, self._on_alert_event)
+        bus.subscribe(EventType.DEFENSE_ALERT, self._on_alert_event)
+        bus.subscribe(EventType.DETECT_ANOMALY, self._on_alert_event)
+        bus.subscribe(EventType.DETECT_ENTROPY, self._on_alert_event)
+        bus.subscribe(EventType.DETECT_FINGERPRINT, self._on_alert_event)
 
         logger.info("alert_system_started", webhook=bool(webhook_url), email=bool(email_to), slack=bool(slack_webhook))
 
@@ -66,9 +69,11 @@ class AlertSystem(BaseDetector):
                 )
                 await asyncio.sleep(0.2)
         finally:
-            event_bus.unsubscribe(EventType.DETECT_ALERT, self._on_alert_event)
-            event_bus.unsubscribe(EventType.DEFENSE_ALERT, self._on_alert_event)
-            event_bus.unsubscribe(EventType.DETECT_ANOMALY, self._on_alert_event)
+            bus.unsubscribe(EventType.DETECT_ALERT, self._on_alert_event)
+            bus.unsubscribe(EventType.DEFENSE_ALERT, self._on_alert_event)
+            bus.unsubscribe(EventType.DETECT_ANOMALY, self._on_alert_event)
+            bus.unsubscribe(EventType.DETECT_ENTROPY, self._on_alert_event)
+            bus.unsubscribe(EventType.DETECT_FINGERPRINT, self._on_alert_event)
 
     def _on_alert_event(self, **data: Any) -> None:
         self._alert_queue.put_nowait({

@@ -6,6 +6,7 @@ from typing import Any, Optional
 import structlog
 
 from detection.base import BaseDetector
+from core.events import EventType
 from utils.network import get_default_interface
 
 logger = structlog.get_logger(__name__)
@@ -85,8 +86,8 @@ class TrafficMonitor(BaseDetector):
             if IP in pkt:
                 src = pkt[IP].src
                 dst = pkt[IP].dst
-                self._stats["unique_ips"] = len(self._connections)
                 self._connections[f"{src}->{dst}"] += 1
+                self._stats["unique_ips"] = len({key.split("->", 1)[0] for key in self._connections})
 
             if TCP in pkt:
                 self._stats["tcp_packets"] += 1
@@ -115,6 +116,22 @@ class TrafficMonitor(BaseDetector):
         self._last_packets = self._stats["total_packets"]
         self._last_bytes = self._stats["total_bytes"]
         self._last_check = now
+        if self.event_bus:
+            self.event_bus.publish_sync(
+                EventType.TRAFFIC_SAMPLE,
+                run_id=self.session.session_id,
+                metrics={
+                    "time": time.time(),
+                    "packets_per_sec": self._stats["packets_per_sec"],
+                    "bytes_per_sec": self._stats["bytes_per_sec"],
+                    "connections": self._stats["active_connections"],
+                    "unique_ips": self._stats["unique_ips"],
+                    "tcp_packets": self._stats["tcp_packets"],
+                    "udp_packets": self._stats["udp_packets"],
+                    "icmp_packets": self._stats["icmp_packets"],
+                    "traffic": list(self._traffic_log)[-200:],
+                },
+            )
 
     def _check_alerts(self) -> None:
         if self._stats["packets_per_sec"] > self._alert_threshold:

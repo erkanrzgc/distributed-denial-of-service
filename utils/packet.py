@@ -61,12 +61,12 @@ class PacketCrafter:
 
     @classmethod
     def craft_icmp(
-        cls, src_ip: str, dst_ip: str, payload_size: int = 0
+        cls, src_ip: Optional[str], dst_ip: str, payload_size: int = 0
     ) -> Optional[bytes]:
         if not cls.PACKET_AVAILABLE:
             return None
         try:
-            ip = cls.IP(src=src_ip, dst=dst_ip)
+            ip = cls.IP(src=src_ip, dst=dst_ip) if src_ip else cls.IP(dst=dst_ip)
             icmp = cls.ICMP()
             pkt = ip / icmp
             if payload_size > 0:

@@ -1,0 +1,340 @@
+import asyncio
+import time
+
+import aiohttp
+import pytest
+from aiohttp import web
+
+from attack.http_flood import HTTPFloodAttack
+from attack.icmp_flood import ICMPFloodAttack
+from attack.slowloris import SlowlorisAttack
+from core.events import EventBus, EventType
+from core.report_store import ReportStore
+from core.scenarios import SafetyGate, ScenarioRunner
+from core.session import Session
+from core.targets import (
+    HealthConfig,
+    Target,
+    TargetLimits,
+    TargetRegistry,
+)
+from defense.rate_limiter import RateLimiter
+from defense.waf import WAF
+from detection.pipeline import DetectionPipeline
+from observer.client import ObserverClient
+from observer.server import create_app
+from utils.packet import PacketCrafter
+
+
+async def _start_app(app: web.Application) -> tuple[web.AppRunner, str]:
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    return runner, f"http://127.0.0.1:{port}"
+
+
+def test_target_manifest_shorthand_and_cidr_validation(tmp_path):
+    manifest = tmp_path / "targets.yaml"
+    manifest.write_text(
+        """
+targets:
+  local:
+    profile: lab
+    url: http://service.test:8080
+    domain: service.test
+    allowed_cidrs: [10.20.0.0/16]
+    allowed_scenarios: [http-flood]
+    max_rps: 20
+"""
+    )
+    registry = TargetRegistry.load(manifest)
+    result = registry.validate(
+        "local", profile="lab", vector="http_flood", resolver=lambda _: ["10.20.1.8"]
+    )
+    assert result.valid
+    assert registry.get("local").limits.max_rps == 20
+
+
+def test_target_rejects_dns_outside_allowlist():
+    target = Target(
+        id="bad",
+        profiles=["lab"],
+        url="http://service.test",
+        domains=["service.test"],
+        allowed_cidrs=["10.0.0.0/8"],
+    )
+    result = TargetRegistry([target]).validate("bad", resolver=lambda _: ["203.0.113.7"])
+    assert not result.valid
+    assert "outside allowed CIDRs" in result.errors[0]
+
+
+def test_approval_is_single_use(tmp_path):
+    store = ReportStore(tmp_path / "runs.db")
+    token = store.issue_approval("site", "staging", ttl=60)
+    assert store.consume_approval(token, "site", "staging")
+    assert not store.consume_approval(token, "site", "staging")
+
+
+def test_production_outside_maintenance_is_low_impact_only(tmp_path):
+    from core.targets import ObserverConfig
+
+    target = Target(
+        id="prod",
+        profiles=["production"],
+        url="http://127.0.0.1",
+        ips=["127.0.0.1"],
+        allowed_cidrs=["127.0.0.0/8"],
+        allowed_vectors=["http", "udp_flood"],
+        observer=ObserverConfig(url="http://127.0.0.1:9080", mtls=False),
+        limits=TargetLimits(max_rps=20, max_concurrency=5, max_duration=5, max_packets=100),
+    )
+    store = ReportStore(tmp_path / "runs.db")
+    gate = SafetyGate(TargetRegistry([target]), store)
+    token = store.issue_approval("prod", "production")
+    denied = gate.assess(
+        "http",
+        target,
+        "production",
+        {"rate": 11, "duration": 1},
+        observer_ready=True,
+        approval=token,
+    )
+    assert not denied.allowed
+    assert not denied.checks["maintenance"]
+
+    token = store.issue_approval("prod", "production")
+    allowed = gate.assess(
+        "http",
+        target,
+        "production",
+        {"rate": 10, "duration": 1},
+        observer_ready=True,
+        approval=token,
+    )
+    assert allowed.allowed
+
+    token = store.issue_approval("prod", "production")
+    active = gate.assess(
+        "udp_flood",
+        target,
+        "production",
+        {"rate": 10, "duration": 1},
+        observer_ready=True,
+        approval=token,
+    )
+    assert not active.allowed
+    assert not active.checks["maintenance"]
+
+
+def test_reflector_must_resolve_inside_owned_cidr():
+    target = Target(
+        id="closed",
+        profiles=["lab"],
+        url="victim.test",
+        domains=["victim.test"],
+        allowed_cidrs=["10.0.0.0/24"],
+        allowed_vectors=["amplification"],
+        closed_topology=True,
+        reflectors=["reflector.test"],
+    )
+    registry = TargetRegistry([target])
+    valid = registry.validate("closed", vector="amplification", resolver=lambda _: ["10.0.0.8"])
+    assert valid.valid
+
+    def split_resolver(host):
+        return ["10.0.0.8"] if host == "victim.test" else ["203.0.113.10"]
+
+    invalid = registry.validate("closed", vector="amplification", resolver=split_resolver)
+    assert not invalid.valid
+    assert any("reflector address" in error for error in invalid.errors)
+
+
+def test_rate_limit_block_expires_and_window_resets():
+    limiter = RateLimiter(Session(), None)
+    limiter.configure(max_rate=1, window_secs=60, block_duration=0.02)
+    assert limiter.check_request("127.0.0.1")["allowed"]
+    assert not limiter.check_request("127.0.0.1")["allowed"]
+    time.sleep(0.03)
+    assert limiter.check_request("127.0.0.1")["allowed"]
+    assert limiter.get_stats()["active_blocks"] == 0
+
+
+def test_waf_scans_fields_without_accept_false_positive():
+    waf = WAF(Session(), None)
+    assert not waf.scan_request("GET", "/", {"Accept": "*/*"})
+    assert waf.scan_request("GET", "/search?q=1%27%20OR%20%271%27=%271", {"Accept": "*/*"})
+    assert waf.scan_request("GET", "/../../etc/passwd", {})
+
+
+@pytest.mark.asyncio
+async def test_http_request_limit_is_exact_and_rate_is_global():
+    received = 0
+
+    async def handler(request):
+        nonlocal received
+        received += 1
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    server, url = await _start_app(app)
+    session = Session(module="http_flood", target=url)
+    module = HTTPFloodAttack(session, None)
+    started = time.monotonic()
+    try:
+        await asyncio.wait_for(
+            module.start(target=url, rate=20, concurrent=8, max_requests=8), timeout=3
+        )
+    finally:
+        await server.cleanup()
+    elapsed = time.monotonic() - started
+    assert received == 8
+    assert session.stats.requests_attempted == 8
+    assert session.stats.packets_sent == 8
+    assert elapsed >= 0.30
+
+
+@pytest.mark.asyncio
+async def test_icmp_source_is_not_spoofed_by_default(monkeypatch):
+    sources = []
+    monkeypatch.setattr(PacketCrafter, "PACKET_AVAILABLE", True)
+    monkeypatch.setattr(
+        PacketCrafter,
+        "craft_icmp",
+        staticmethod(lambda source, target, payload_size=0: sources.append(source) or b"packet"),
+    )
+    monkeypatch.setattr(PacketCrafter, "send_raw", staticmethod(lambda packet: True))
+    session = Session(module="icmp_flood", target="127.0.0.1")
+    await ICMPFloodAttack(session, None).start(
+        target="127.0.0.1", rate=100, threads=1, max_packets=1
+    )
+    assert sources == [None]
+    assert session.stats.packets_local_sent == 1
+
+
+@pytest.mark.asyncio
+async def test_slowloris_sends_an_incomplete_header_stream():
+    captured = asyncio.Future()
+
+    async def receive(reader, writer):
+        data = await reader.read(4096)
+        if not captured.done():
+            captured.set_result(data)
+        await asyncio.sleep(0.2)
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(receive, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    session = Session(module="slowloris", target="127.0.0.1")
+    module = SlowlorisAttack(session, None)
+    task = asyncio.create_task(
+        module.start(
+            target="127.0.0.1",
+            port=port,
+            connections=1,
+            rate=100,
+            header_interval=0.05,
+            timeout=1,
+        )
+    )
+    try:
+        data = await asyncio.wait_for(captured, timeout=1)
+        session.stop()
+        await asyncio.wait_for(task, timeout=1)
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert data.startswith(b"GET / HTTP/1.1\r\n")
+    assert b"\r\n\r\n" not in data
+
+
+@pytest.mark.asyncio
+async def test_scenario_runner_persists_end_to_end_http_result(tmp_path):
+    labelled = 0
+
+    async def handler(request):
+        nonlocal labelled
+        if request.headers.get("X-DDoS-Run-ID"):
+            labelled += 1
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    server, url = await _start_app(app)
+    target = Target(
+        id="local",
+        profiles=["lab"],
+        url=url,
+        ips=["127.0.0.1"],
+        allowed_cidrs=["127.0.0.0/8"],
+        allowed_vectors=["http"],
+        health=HealthConfig(url=url, interval=1),
+        limits=TargetLimits(
+            max_rps=100,
+            max_concurrency=10,
+            max_duration=3,
+            max_packets=100,
+            max_p95_ms=1000,
+        ),
+    )
+    store = ReportStore(tmp_path / "runs.db")
+    try:
+        result = await ScenarioRunner(TargetRegistry([target]), store).run(
+            "http",
+            "local",
+            "lab",
+            {"rate": 50, "concurrent": 5, "duration": 2, "max_requests": 10},
+        )
+    finally:
+        await server.cleanup()
+    assert result["status"] == "passed"
+    assert result["metrics"]["requests_attempted"] == 10
+    assert labelled == 10
+    assert store.get_run(result["run_id"])["pass"] is True
+
+
+def test_detection_pipeline_uses_live_samples_and_emits_event():
+    bus = EventBus()
+    events = []
+    bus.subscribe(EventType.DETECT_ANOMALY, lambda **data: events.append(data))
+    pipeline = DetectionPipeline("run-detect", bus=bus, baseline_samples=3, window_seconds=0.01)
+    for _ in range(3):
+        pipeline.process(
+            {"packets_per_sec": 10, "bytes_per_sec": 1000, "connections": 2, "unique_ips": 2}
+        )
+        time.sleep(0.02)
+    result = pipeline.process(
+        {"packets_per_sec": 1000, "bytes_per_sec": 100000, "connections": 200, "unique_ips": 100}
+    )
+    assert result["baseline_ready"]
+    assert result["anomalies"]
+    assert events and events[0]["run_id"] == "run-detect"
+
+
+@pytest.mark.asyncio
+async def test_observer_correlates_metrics_by_run_id():
+    server, url = await _start_app(create_app())
+    from core.targets import ObserverConfig
+
+    client = ObserverClient(ObserverConfig(url=url, mtls=False))
+    try:
+        assert (await client.health())["ok"]
+        await client.start_run("run-1", {"scenario": "http"})
+        async with aiohttp.ClientSession() as session:
+            await session.post(
+                f"{url}/v1/runs/run-1/observe",
+                json={"kind": "packet", "protocol": "tcp", "count": 4},
+            )
+            await session.post(
+                f"{url}/v1/runs/run-1/observe",
+                json={"kind": "detection", "event": "anomaly"},
+            )
+        metrics = await client.stop_run("run-1")
+    finally:
+        await server.cleanup()
+    assert metrics["packets_observed"] >= 4
+    assert metrics["protocol_counts"]["tcp"] >= 4
+    assert metrics["detection_events"][0]["event"] == "anomaly"

@@ -1,0 +1,71 @@
+services:
+  target-web:
+    build: {context: ., dockerfile: Dockerfile.lab}
+    entrypoint: ["python3", "lab/target_app.py"]
+    networks:
+      labnet:
+        ipv4_address: 172.30.0.10
+        aliases: [observer]
+    read_only: true
+    tmpfs: [/tmp, /root/.config]
+
+  observer:
+    build: {context: ., dockerfile: Dockerfile.lab}
+    entrypoint: ["python3", "-m", "observer.server", "--insecure-lab", "--port", "9080"]
+    cap_add: [NET_RAW]
+    network_mode: "service:target-web"
+    pid: "service:target-web"
+    read_only: true
+    tmpfs: [/tmp]
+
+  reverse-proxy:
+    build: {context: ., dockerfile: Dockerfile.lab}
+    command: ["defend", "proxy", "--listen", "0.0.0.0:8080", "--backend", "http://target-web:8080", "--rate-limit", "20", "--observer", "http://observer:9080"]
+    depends_on: [target-web]
+    networks: {labnet: {ipv4_address: 172.30.0.12}}
+    read_only: true
+    tmpfs: [/tmp, /root/.config]
+
+  tcp-receiver:
+    build: {context: ., dockerfile: Dockerfile.lab}
+    entrypoint: ["python3", "lab/network_service.py", "tcp", "--port", "8082"]
+    networks: {labnet: {ipv4_address: 172.30.0.20}}
+
+  udp-receiver:
+    build: {context: ., dockerfile: Dockerfile.lab}
+    entrypoint: ["python3", "lab/network_service.py", "udp", "--port", "9999"]
+    networks: {labnet: {ipv4_address: 172.30.0.21}}
+
+  dns-reflector:
+    build: {context: ., dockerfile: Dockerfile.lab}
+    entrypoint: ["python3", "lab/network_service.py", "reflector", "--port", "5353"]
+    networks: {labnet: {ipv4_address: 172.30.0.22}}
+
+  ntp-reflector:
+    build: {context: ., dockerfile: Dockerfile.lab}
+    entrypoint: ["python3", "lab/network_service.py", "reflector", "--port", "5123"]
+    networks: {labnet: {ipv4_address: 172.30.0.23}}
+
+  webhook:
+    build: {context: ., dockerfile: Dockerfile.lab}
+    entrypoint: ["python3", "lab/webhook.py"]
+    networks: {labnet: {ipv4_address: 172.30.0.30}}
+
+  runner:
+    build: {context: ., dockerfile: Dockerfile.lab}
+    command: ["doctor", "--manifest", "config/targets.lab.yaml"]
+    depends_on: [target-web, observer]
+    cap_add: [NET_RAW]
+    networks: {labnet: {ipv4_address: 172.30.0.40}}
+    volumes:
+      - lab-runs:/root/.config/ddos-toolkit
+    profiles: [tools]
+
+networks:
+  labnet:
+    internal: true
+    ipam:
+      config: [{subnet: 172.30.0.0/24}]
+
+volumes:
+  lab-runs: {}

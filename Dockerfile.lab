@@ -1,0 +1,17 @@
+FROM python:3.11-slim
+
+WORKDIR /workspace
+COPY requirements.txt setup.py ./
+COPY attack ./attack
+COPY core ./core
+COPY defense ./defense
+COPY detection ./detection
+COPY observer ./observer
+COPY ui ./ui
+COPY utils ./utils
+COPY ddos.py README.md ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY config ./config
+COPY lab ./lab
+
+ENTRYPOINT ["python3", "ddos.py", "--no-tui"]

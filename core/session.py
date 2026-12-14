@@ -21,7 +21,10 @@ class SessionStatus(str, Enum):
 
 @dataclass
 class SessionStats:
+    requests_attempted: int = 0
     packets_sent: int = 0
+    packets_local_sent: int = 0
+    packets_observed: int = 0
     packets_received: int = 0
     bytes_sent: int = 0
     bytes_received: int = 0
@@ -38,7 +41,10 @@ class SessionStats:
     error_types: dict[str, int] = field(default_factory=dict)
 
     def reset(self) -> None:
+        self.requests_attempted = 0
         self.packets_sent = 0
+        self.packets_local_sent = 0
+        self.packets_observed = 0
         self.packets_received = 0
         self.bytes_sent = 0
         self.bytes_received = 0
@@ -145,7 +151,7 @@ class Session:
             await asyncio.sleep(0.01)
 
     def to_dict(self) -> dict[str, Any]:
-        sent = self.stats.packets_sent
+        sent = max(self.stats.requests_attempted, self.stats.packets_sent)
         errs = self.stats.errors
         sr = ((sent - errs) / sent * 100) if sent > 0 else 0.0
         elapsed = self.duration
@@ -158,10 +164,17 @@ class Session:
             "status": self.status.value,
             "duration": self.duration,
             "packets_sent": sent,
+            "requests_attempted": self.stats.requests_attempted,
+            "packets_local_sent": self.stats.packets_local_sent,
+            "packets_observed": self.stats.packets_observed,
+            "bytes_sent": self.stats.bytes_sent,
+            "bytes_received": self.stats.bytes_received,
             "errors": errs,
             "success_rate": sr,
             "bandwidth_mbps": bw,
             "error_message": self.error_message,
+            "status_codes": dict(self.stats.status_codes),
+            "error_types": dict(self.stats.error_types),
         }
 
 

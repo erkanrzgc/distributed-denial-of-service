@@ -1,22 +1,33 @@
+from __future__ import annotations
+
 import asyncio
-import time
-from collections import deque
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 import aiohttp
 from aiohttp import web
 import structlog
 
-from defense.base import BaseDefender
-from defense.data_guard import DataGuard
 from core.events import EventType, event_bus
+from defense.base import BaseDefender
+from defense.challenge import ChallengeDefender
+from defense.data_guard import DataGuard
+from defense.decision import DecisionAction, DecisionChain, RequestContext
+from defense.rate_limiter import RateLimiter
+from defense.traffic_shaper import TrafficShaper
+from defense.waf import WAF
 
 logger = structlog.get_logger(__name__)
+
+HOP_BY_HOP = {
+    "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+    "te", "trailers", "transfer-encoding", "upgrade", "content-length",
+}
 
 
 class ReverseProxy(BaseDefender):
     name = "reverse_proxy"
-    description = "Defensive reverse proxy with rate limiting, WAF, and data guard"
+    description = "Defensive reverse proxy with a shared allow/block/throttle/challenge chain"
 
     def __init__(self, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
@@ -25,44 +36,52 @@ class ReverseProxy(BaseDefender):
         self._backend_session: Optional[aiohttp.ClientSession] = None
         self._stats = {
             "requests": 0, "blocked": 0, "passed": 0, "errors": 0,
-            "waf_triggers": 0, "rate_hits": 0,
+            "waf_triggers": 0, "rate_hits": 0, "throttled": 0, "challenged": 0,
         }
-        self._rate_limiter_cache: dict[str, deque] = {}
-        self._blocked_ips: set[str] = set()
-        self._data_guard = DataGuard(session=self.session, event_bus=None)
+        self._waf = WAF(session=self.session, event_bus=self.event_bus)
+        self._data_guard = DataGuard(session=self.session, event_bus=self.event_bus)
+        self._rate_limiter = RateLimiter(session=self.session, event_bus=self.event_bus)
+        self._traffic_shaper = TrafficShaper(session=self.session, event_bus=self.event_bus)
+        self._challenge = ChallengeDefender(session=self.session, event_bus=self.event_bus)
+        self._chain = DecisionChain([])
 
     async def run(
         self,
         listen: str = "0.0.0.0:8080",
         backend: str = "http://localhost:3000",
         rate_limit: int = 100,
-        rate_window: int = 60,
+        rate_window: float = 60,
+        block_duration: float = 300,
         max_body_size: int = 10485760,
+        burst_threshold: int = 5000,
+        challenge_enabled: bool = False,
+        observer_url: Optional[str] = None,
         **kwargs: Any,
     ) -> None:
-        host, port_str = listen.rsplit(":", 1) if ":" in listen else (listen, "8080")
-        port = int(port_str)
+        host, port_text = listen.rsplit(":", 1) if ":" in listen else (listen, "8080")
+        port = int(port_text)
         self._backend_url = backend.rstrip("/")
-        self._rate_limit = rate_limit
-        self._rate_window = rate_window
         self._max_body_size = max_body_size
-
-        from collections import deque
-        self._rate_limiter_cache: dict[str, deque] = {}
+        self._challenge_enabled = challenge_enabled
+        self._observer_url = observer_url.rstrip("/") if observer_url else None
+        self._data_guard._max_body_size = max_body_size
+        self._rate_limiter.configure(rate_limit, rate_window, block_duration)
+        self._traffic_shaper._burst_threshold = burst_threshold
+        self._traffic_shaper._window_size = max(1, int(rate_window))
+        components = [self._rate_limiter, self._waf, self._data_guard, self._traffic_shaper]
+        if challenge_enabled:
+            components.append(self._challenge)
+        self._chain = DecisionChain(components)
 
         self._backend_session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=30),
-            connector=aiohttp.TCPConnector(limit=200, force_close=True),
+            connector=aiohttp.TCPConnector(limit=200),
         )
-
         self._app = web.Application(client_max_size=max_body_size)
         self._app.router.add_route("*", "/{path:.*}", self._handle_request)
-        self._app["proxy"] = self
-
         self._runner = web.AppRunner(self._app)
         await self._runner.setup()
-        site = web.TCPSite(self._runner, host, port)
-        await site.start()
+        await web.TCPSite(self._runner, host, port).start()
         logger.info("reverse_proxy_started", listen=f"{host}:{port}", backend=backend)
 
         try:
@@ -75,119 +94,120 @@ class ReverseProxy(BaseDefender):
                     errors=self._stats["errors"],
                     waf_triggers=self._stats["waf_triggers"],
                     rate_hits=self._stats["rate_hits"],
+                    challenges_sent=self._stats["challenged"],
                 )
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(0.25)
         finally:
-            await self._backend_session.close()
+            if self._backend_session:
+                await self._backend_session.close()
             if self._runner:
                 await self._runner.cleanup()
 
     async def _handle_request(self, request: web.Request) -> web.Response:
-        client_ip = request.remote
-
-        if client_ip in self._blocked_ips:
-            self._stats["blocked"] += 1
-            event_bus.publish_sync(EventType.DEFENSE_ALERT, ip=client_ip, reason="blocked", event="ip_blocked")
-            return web.Response(status=403, text="Access Denied")
-
-        if not self._check_rate_limit(client_ip):
-            self._stats["rate_hits"] += 1
-            self._stats["blocked"] += 1
-            self._blocked_ips.add(client_ip)
-            event_bus.publish_sync(EventType.DEFENSE_ALERT, ip=client_ip, reason="rate_limit", event="rate_limited")
-            return web.Response(status=429, text="Rate Limited")
-
-        waf_result = self._check_waf(request)
-        if waf_result:
-            self._stats["waf_triggers"] += 1
-            self._stats["blocked"] += 1
-            logger.warning("waf_triggered", ip=client_ip, rule=waf_result)
-            event_bus.publish_sync(EventType.DEFENSE_ALERT, ip=client_ip, reason=waf_result, event="waf_trigger")
-            return web.Response(status=403, text="Forbidden")
-
         self._stats["requests"] += 1
-        self._stats["passed"] += 1
-
-        target_url = self._backend_url + request.path_qs
-        headers = {k: v for k, v in request.headers.items() if k.lower() not in ("host",)}
-        headers["X-Forwarded-For"] = client_ip
-        headers["X-Real-IP"] = client_ip
-        headers["Host"] = self._backend_url.split("://", 1)[1].split(":", 1)[0]
-
+        client_ip = request.remote or "unknown"
         try:
             body = await request.read()
-            content_type = request.headers.get("Content-Type", "")
-            guard_result = self._data_guard.scan_body(body, content_type)
-            if not guard_result["allowed"]:
+        except web.HTTPRequestEntityTooLarge:
+            self._stats["blocked"] += 1
+            return web.Response(status=413, text="Request body too large")
+
+        context = RequestContext(
+            client_ip=client_ip,
+            method=request.method,
+            path=request.path,
+            query=request.query_string,
+            headers=dict(request.headers),
+            body=body,
+            metadata={"challenge_required": self._challenge_enabled and request.headers.get("X-DDoS-Challenge") == "required"},
+        )
+        decision = self._chain.evaluate(context)
+        if decision.action != DecisionAction.ALLOW:
+            if decision.action == DecisionAction.BLOCK:
                 self._stats["blocked"] += 1
+            elif decision.action == DecisionAction.THROTTLE:
+                self._stats["throttled"] += 1
+            elif decision.action == DecisionAction.CHALLENGE:
+                self._stats["challenged"] += 1
+            if decision.component == "waf":
                 self._stats["waf_triggers"] += 1
-                findings = [f["type"] for f in guard_result.get("findings", [])]
-                logger.warning("data_guard_blocked", ip=client_ip, findings=findings)
-                event_bus.publish_sync(EventType.DEFENSE_ALERT, ip=client_ip,
-                                       reason="data_guard", event="data_leak_block",
-                                       findings=findings)
-                return web.Response(status=400, text="Request blocked by data guard")
+            if decision.component == "rate_limiter":
+                self._stats["rate_hits"] += 1
+            event_bus.publish_sync(
+                EventType.DEFENSE_BLOCKED,
+                ip=client_ip,
+                action=decision.action.value,
+                reason=decision.reason,
+                component=decision.component,
+            )
+            self._notify_observer(request, decision.component, decision.action.value)
+            if decision.action == DecisionAction.CHALLENGE:
+                return web.json_response(decision.details, status=decision.status)
+            return web.Response(status=decision.status, text=decision.reason)
 
-            if guard_result.get("findings"):
-                event_bus.publish_sync(EventType.DETECT_ALERT, ip=client_ip,
-                                       event="data_guard_finding",
-                                       findings=[f["type"] for f in guard_result["findings"]])
-
+        target_url = self._backend_url + request.path_qs
+        backend = urlsplit(self._backend_url)
+        headers = {
+            key: value for key, value in request.headers.items()
+            if key.lower() not in HOP_BY_HOP and key.lower() != "host"
+        }
+        headers["X-Forwarded-For"] = client_ip
+        headers["X-Real-IP"] = client_ip
+        headers["Host"] = backend.netloc
+        try:
+            assert self._backend_session is not None
             async with self._backend_session.request(
-                request.method, target_url,
-                headers=headers, data=body,
+                request.method,
+                target_url,
+                headers=headers,
+                data=body,
                 allow_redirects=False,
-            ) as resp:
-                response_body = await resp.read()
-                return web.Response(
-                    status=resp.status,
-                    headers=dict(resp.headers),
-                    body=response_body,
-                )
+            ) as response:
+                response_body = await response.read()
+                response_headers = {
+                    key: value for key, value in response.headers.items()
+                    if key.lower() not in HOP_BY_HOP
+                }
+                self._stats["passed"] += 1
+                self._notify_observer(request, "waf", "allow")
+                return web.Response(status=response.status, headers=response_headers, body=response_body)
         except asyncio.TimeoutError:
             self._stats["errors"] += 1
             return web.Response(status=504, text="Gateway Timeout")
-        except Exception as e:
+        except (aiohttp.ClientError, OSError) as exc:
             self._stats["errors"] += 1
-            logger.error("proxy_error", error=str(e))
+            logger.error("proxy_error", error=str(exc))
             return web.Response(status=502, text="Bad Gateway")
 
     def _check_rate_limit(self, ip: str) -> bool:
-        from collections import deque
-        now = time.monotonic()
-        if ip not in self._rate_limiter_cache:
-            self._rate_limiter_cache[ip] = deque()
-        window = self._rate_limiter_cache[ip]
-        while window and now - window[0] > self._rate_window:
-            window.popleft()
-        if len(window) >= self._rate_limit:
-            return False
-        window.append(now)
-        return True
+        return bool(self._rate_limiter.check_request(ip)["allowed"])
 
     def _check_waf(self, request: web.Request) -> Optional[str]:
-        from urllib.parse import unquote
-        path = unquote(request.path_qs).lower()
-        headers_str = " ".join(str(v) for v in request.headers.values()).lower()
+        findings = self._waf.scan_request(request.method, request.path_qs, dict(request.headers))
+        return findings[0]["type"] if findings else None
 
-        sql_patterns = ["union select", "or 1=1", "' or '", "drop table", "-- ", "/*", "exec(", "sleep("]
-        xss_patterns = ["<script", "javascript:", "onerror=", "onload=", "<img", "<svg", "alert("]
-        traversal_patterns = ["../", "..\\", "/etc/passwd", "cmd.exe", "c:\\windows", "/bin/"]
-        cmdi_patterns = ["; ls", "| cat", "& dir", "`id`", "$(whoami)"]
+    def _notify_observer(self, request: web.Request, component: str, action: str) -> None:
+        run_id = request.headers.get("X-DDoS-Run-ID")
+        if not self._observer_url or not run_id:
+            return
+        kind = "waf" if component == "waf" else "firewall"
+        payload = {
+            "kind": kind,
+            "decision": "block" if action == "block" else action,
+            "expected": request.headers.get("X-DDoS-Expected", "unknown"),
+            "count": 1,
+        }
 
-        for pattern in sql_patterns + xss_patterns + traversal_patterns + cmdi_patterns:
-            if pattern in path or pattern in headers_str:
-                return pattern
+        async def send() -> None:
+            try:
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=0.5)) as session:
+                    await session.post(
+                        f"{self._observer_url}/v1/runs/{run_id}/observe", json=payload
+                    )
+            except (aiohttp.ClientError, asyncio.TimeoutError):
+                pass
 
-        return None
+        asyncio.create_task(send())
 
     def get_stats(self) -> dict[str, Any]:
-        return {
-            "requests": self._stats["requests"],
-            "blocked": self._stats["blocked"],
-            "passed": self._stats["passed"],
-            "errors": self._stats["errors"],
-            "waf_triggers": self._stats["waf_triggers"],
-            "rate_hits": self._stats["rate_hits"],
-            "active_blocks": len(self._blocked_ips),
-        }
+        return {**self._stats, "active_blocks": self._rate_limiter.get_stats()["active_blocks"]}

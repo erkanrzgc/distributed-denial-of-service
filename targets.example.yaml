@@ -1,0 +1,50 @@
+version: 1
+targets:
+  isolated-lab-web:
+    profile: lab
+    url: http://target-web:8080
+    domains: [target-web]
+    allowed_cidrs: [172.30.0.0/24]
+    observer:
+      url: http://observer:9080
+      mtls: false
+    allowed_vectors: [http, layer7, slowloris, slow_read]
+    health:
+      url: http://target-web:8080/health
+      expected_statuses: [200]
+      interval: 0.5
+    limits:
+      max_rps: 100
+      max_concurrency: 25
+      max_duration: 30
+      max_packets: 2000
+      max_p95_ms: 1000
+      error_budget_percent: 5
+
+  # Real targets must declare every resolved address range, an mTLS observer,
+  # explicit maintenance windows, and conservative limits. Never commit real
+  # domains, IPs, credentials, or private keys to this file.
+  production-template:
+    profile: production
+    url: https://service.example.invalid/health
+    domains: [service.example.invalid]
+    allowed_cidrs: [192.0.2.0/24]
+    observer:
+      url: https://observer.example.invalid:9443
+      mtls: true
+      ca_cert: /run/secrets/observer-ca.pem
+      client_cert: /run/secrets/runner.pem
+      client_key: /run/secrets/runner-key.pem
+    allowed_vectors: [passive_detection, http]
+    maintenance_windows:
+      - days: [sat]
+        start_time: "01:00:00"
+        end_time: "02:00:00"
+        timezone: Europe/Istanbul
+    limits:
+      max_rps: 10
+      max_concurrency: 5
+      max_duration: 30
+      max_packets: 100
+      max_p95_ms: 750
+      error_budget_percent: 5

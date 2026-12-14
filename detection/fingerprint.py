@@ -1,11 +1,13 @@
+import asyncio
 import hashlib
 import time
 from collections import deque
-from typing import Any, Optional
+from typing import Any
 
 import structlog
 
 from detection.base import BaseDetector
+from core.events import EventType, event_bus
 
 logger = structlog.get_logger(__name__)
 
@@ -60,6 +62,13 @@ class FingerprintTracker(BaseDetector):
         self._fingerprint_db.append(fingerprint)
 
         self._check_known_attacks(fingerprint)
+
+        (self.event_bus or event_bus).publish_sync(
+            EventType.DETECT_FINGERPRINT,
+            event="fingerprint",
+            run_id=self.session.session_id,
+            fingerprint=fingerprint,
+        )
 
         return fingerprint
 

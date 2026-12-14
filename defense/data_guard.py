@@ -7,6 +7,7 @@ from typing import Any, Optional
 import structlog
 
 from defense.base import BaseDefender
+from defense.decision import Decision, DecisionAction, RequestContext
 
 logger = structlog.get_logger(__name__)
 
@@ -171,3 +172,14 @@ class DataGuard(BaseDefender):
             "total_bytes_scanned": self._stats["total_bytes_scanned"],
         }
 
+    def decide(self, context: RequestContext) -> Decision:
+        body_result = self.scan_body(context.body, context.headers.get("Content-Type"))
+        if not body_result["allowed"]:
+            return Decision(
+                DecisionAction.BLOCK,
+                self.name,
+                body_result["reason"],
+                status=413 if body_result["reason"] == "oversized" else 400,
+                details=body_result,
+            )
+        return Decision(DecisionAction.ALLOW, self.name, details=body_result)

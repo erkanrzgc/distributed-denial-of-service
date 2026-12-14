@@ -1,21 +1,23 @@
+import html
 import re
+import unicodedata
 from typing import Any, Optional
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 import structlog
 
 from defense.base import BaseDefender
+from defense.decision import Decision, DecisionAction, RequestContext
 
 logger = structlog.get_logger(__name__)
 
 SQL_INJECTION_PATTERNS = [
-    re.compile(r"(\%27)|(\')|(\-\-)|(\%23)|(#)", re.IGNORECASE),
-    re.compile(r"((\%3D)|(=))[^\n]*((\%27)|(\')|(\-\-)|(\%3B)|(;))", re.IGNORECASE),
-    re.compile(r"\w*((\%27)|(\'))\s*((\%6F)|o|(\%4F))((\%72)|r|(\%52))", re.IGNORECASE),
-    re.compile(r"((\%27)|(\'))\s*union", re.IGNORECASE),
-    re.compile(r"exec(\s|\+)+(s|x)p\w+", re.IGNORECASE),
-    re.compile(r"UNION\s+SELECT", re.IGNORECASE),
-    re.compile(r"(?:--[^\n]*\n|/\*.*?\*/|#)", re.IGNORECASE),
-    re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE)\b", re.IGNORECASE),
+    re.compile(r"\bunion\s+(?:all\s+)?select\b", re.IGNORECASE),
+    re.compile(r"\b(?:or|and)\s+['\"\w\d]+\s*=\s*['\"\w\d]+", re.IGNORECASE),
+    re.compile(r"\bselect\b.{0,200}\bfrom\b", re.IGNORECASE | re.DOTALL),
+    re.compile(r"\b(?:drop|alter|truncate)\s+(?:table|database)\b", re.IGNORECASE),
+    re.compile(r"\bexec\s+(?:s|x)p\w+", re.IGNORECASE),
+    re.compile(r"(?:--|/\*|\*/|;\s*#)", re.IGNORECASE),
 ]
 
 XSS_PATTERNS = [
@@ -80,6 +82,7 @@ class WAF(BaseDefender):
         await self.session.wait_for_stop()
 
     def scan(self, content: str, source: str = "request") -> list[dict[str, Any]]:
+        content = self.normalize(content)
         findings: list[dict[str, Any]] = []
 
         if self._scan_sqli:
@@ -144,13 +147,48 @@ class WAF(BaseDefender):
 
         return findings
 
+    @staticmethod
+    def normalize(content: str) -> str:
+        normalized = unicodedata.normalize("NFKC", html.unescape(str(content)))
+        # Decode twice to catch common double-encoding without unbounded work.
+        for _ in range(2):
+            decoded = unquote(normalized)
+            if decoded == normalized:
+                break
+            normalized = decoded
+        return normalized.replace("\x00", "")
+
     def scan_request(self, method: str, path: str, headers: dict, body: Optional[str] = None) -> list[dict[str, Any]]:
-        findings = []
-        findings.extend(self.scan(path, source=f"{method} {path}"))
-        findings.extend(self.scan(" ".join(headers.values()), source="headers"))
+        findings: list[dict[str, Any]] = []
+        parsed = urlsplit(path)
+        findings.extend(self.scan(parsed.path or "/", source="url.path"))
+        for name, value in parse_qsl(parsed.query, keep_blank_values=True):
+            findings.extend(self.scan(value, source=f"query.{name}"))
+        selected_headers = {"x-original-url", "x-rewrite-url", "referer", "user-agent"}
+        for name, value in headers.items():
+            if name.lower() in selected_headers:
+                findings.extend(self.scan(str(value), source=f"header.{name.lower()}"))
         if body:
             findings.extend(self.scan(body, source="body"))
         return findings
+
+    def decide(self, context: RequestContext) -> Decision:
+        path = context.path + (f"?{context.query}" if context.query else "")
+        findings = self.scan_request(
+            context.method,
+            path,
+            context.headers,
+            context.body.decode("utf-8", errors="ignore") if context.body else None,
+        )
+        if findings:
+            return Decision(
+                DecisionAction.BLOCK,
+                self.name,
+                findings[0]["type"].lower(),
+                status=403,
+                details={"findings": findings},
+            )
+        return Decision(DecisionAction.ALLOW, self.name)
 
     def get_stats(self) -> dict[str, Any]:
         return {

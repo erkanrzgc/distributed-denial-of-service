@@ -1,5 +1,10 @@
 import asyncio
+import json
+import os
+import platform
+import shutil
 import sys
+from pathlib import Path
 from typing import Optional
 
 import click
@@ -8,6 +13,11 @@ from core.config import get_config
 from core.engine import registry, session_manager
 from core.logger import setup_logger, LogLevel
 from utils.reporter import reporter
+
+
+def _target_registry(path: Optional[str] = None):
+    from core.targets import TargetRegistry
+    return TargetRegistry.load(path)
 
 
 @click.group(invoke_without_command=True)
@@ -117,9 +127,17 @@ def defend() -> None:
 @click.option("--listen", "-l", default="0.0.0.0:8080")
 @click.option("--backend", "-b", default="http://localhost:3000")
 @click.option("--rate-limit", "-r", default=100, type=int)
-def proxy_cmd(listen: str, backend: str, rate_limit: int) -> None:
+@click.option("--observer", help="Observer base URL for run-correlated decisions")
+def proxy_cmd(listen: str, backend: str, rate_limit: int, observer: Optional[str]) -> None:
     from defense.reverse_proxy import ReverseProxy
-    _run_defense(ReverseProxy, "reverse_proxy", listen=listen, backend=backend, rate_limit=rate_limit)
+    _run_defense(
+        ReverseProxy,
+        "reverse_proxy",
+        listen=listen,
+        backend=backend,
+        rate_limit=rate_limit,
+        observer_url=observer,
+    )
 
 
 @defend.command("rate-limit")
@@ -189,10 +207,155 @@ def entropy_cmd(ddos_threshold: float, exfil_threshold: float) -> None:
     _run_detection(EntropyAnalyzer, "entropy", ddos_threshold=ddos_threshold, exfil_threshold=exfil_threshold)
 
 
-@cli.command("report")
-@click.option("--session-id", "-s", help="Session ID to report")
-@click.option("--format", "-f", "fmt", default="terminal", type=click.Choice(["terminal", "json", "html"]))
-def report_cmd(session_id: Optional[str], fmt: str) -> None:
+@cli.group("target")
+def target_group() -> None:
+    """Validate and authorize manifest targets."""
+
+
+@target_group.command("validate")
+@click.argument("target_id")
+@click.option("--profile", type=click.Choice(["lab", "staging", "production"]))
+@click.option("--manifest", type=click.Path(exists=True, dir_okay=False))
+def target_validate_cmd(target_id: str, profile: Optional[str], manifest: Optional[str]) -> None:
+    registry_ = _target_registry(manifest)
+    result = registry_.validate(target_id, profile=profile)
+    for address in result.resolved_addresses:
+        click.echo(f"resolved: {address}")
+    for warning in result.warnings:
+        click.echo(f"warning: {warning}")
+    if not result.valid:
+        for error in result.errors:
+            click.echo(f"error: {error}", err=True)
+        raise click.exceptions.Exit(1)
+    click.echo(f"target {target_id}: valid")
+
+
+@target_group.command("approve")
+@click.argument("target_id")
+@click.option("--profile", required=True, type=click.Choice(["staging", "production"]))
+@click.option("--ttl", default=300.0, type=click.FloatRange(min=1, max=3600))
+@click.option("--manifest", type=click.Path(exists=True, dir_okay=False))
+def target_approve_cmd(target_id: str, profile: str, ttl: float, manifest: Optional[str]) -> None:
+    from core.report_store import ReportStore
+    registry_ = _target_registry(manifest)
+    registry_.validate(target_id, profile=profile).require_valid()
+    token = ReportStore().issue_approval(target_id, profile, ttl)
+    click.echo(token)
+    click.echo("This approval is single-use; do not store it in the repository.", err=True)
+
+
+@cli.command("doctor")
+@click.option("--manifest", type=click.Path(exists=True, dir_okay=False))
+def doctor_cmd(manifest: Optional[str]) -> None:
+    from core.report_store import ReportStore
+    checks: list[tuple[str, bool, str]] = []
+    checks.append(("python", sys.version_info >= (3, 11), platform.python_version()))
+    try:
+        store = ReportStore()
+        checks.append(("sqlite", True, str(store.path)))
+    except OSError as exc:
+        checks.append(("sqlite", False, str(exc)))
+    try:
+        registry_ = _target_registry(manifest)
+        checks.append(("targets", bool(registry_.targets), str(registry_.source)))
+    except Exception as exc:
+        checks.append(("targets", False, str(exc)))
+    checks.append(("docker", shutil.which("docker") is not None, shutil.which("docker") or "not installed (lab unavailable)"))
+    checks.append(("raw_socket", os.name == "posix" and hasattr(os, "geteuid") and os.geteuid() == 0, "optional; required only in lab L3/L4 containers"))
+    for name, ok, detail in checks:
+        click.echo(f"{'PASS' if ok else 'WARN'} {name}: {detail}")
+    if not checks[0][1] or not checks[1][1]:
+        raise click.exceptions.Exit(1)
+
+
+@cli.group("scenario")
+def scenario_group() -> None:
+    """Run a guarded scenario against a manifest target."""
+
+
+@scenario_group.command("run")
+@click.argument("scenario")
+@click.option("--target", "target_id", required=True)
+@click.option("--profile", required=True, type=click.Choice(["lab", "staging", "production"]))
+@click.option("--rate", type=click.IntRange(min=1))
+@click.option("--concurrent", type=click.IntRange(min=1))
+@click.option("--duration", default="10s")
+@click.option("--requests", type=click.IntRange(min=0))
+@click.option("--approval", envvar="DDOS_APPROVAL_TOKEN")
+@click.option("--set", "settings", multiple=True, help="Additional key=value scenario setting")
+@click.option("--manifest", type=click.Path(exists=True, dir_okay=False))
+def scenario_run_cmd(
+    scenario: str,
+    target_id: str,
+    profile: str,
+    rate: Optional[int],
+    concurrent: Optional[int],
+    duration: str,
+    requests: Optional[int],
+    approval: Optional[str],
+    settings: tuple[str, ...],
+    manifest: Optional[str],
+) -> None:
+    from core.scenarios import ScenarioRunner
+    params: dict[str, object] = {"duration": parse_duration(duration)}
+    if rate is not None:
+        params["rate"] = rate
+    if concurrent is not None:
+        params["concurrent"] = concurrent
+    if requests is not None:
+        params["max_requests"] = requests
+    for setting in settings:
+        if "=" not in setting:
+            raise click.ClickException(f"invalid --set value: {setting}")
+        key, value = setting.split("=", 1)
+        params[key.strip()] = _parse_value(value.strip())
+    runner = ScenarioRunner(_target_registry(manifest))
+    result = asyncio.run(runner.run(scenario, target_id, profile, params, approval=approval))
+    _print_run_result(result)
+    if not result.get("pass"):
+        raise click.exceptions.Exit(2)
+
+
+@cli.group("suite")
+def suite_group() -> None:
+    """Run target suites."""
+
+
+@suite_group.command("run")
+@click.argument("suite_name", type=click.Choice(["all"]))
+@click.option("--target", "target_id", required=True)
+@click.option("--profile", type=click.Choice(["lab", "staging", "production"]))
+@click.option("--approval", envvar="DDOS_APPROVAL_TOKEN")
+@click.option("--manifest", type=click.Path(exists=True, dir_okay=False))
+def suite_run_cmd(
+    suite_name: str,
+    target_id: str,
+    profile: Optional[str],
+    approval: Optional[str],
+    manifest: Optional[str],
+) -> None:
+    from core.scenarios import ScenarioDenied, ScenarioRunner
+    registry_ = _target_registry(manifest)
+    selected_profile = profile or registry_.get(target_id).profiles[0]
+    try:
+        result = asyncio.run(
+            ScenarioRunner(registry_).run_suite(target_id, selected_profile, approval=approval)
+        )
+    except ScenarioDenied as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(result, indent=2, default=str))
+    if result["status"] != "passed":
+        raise click.exceptions.Exit(2)
+
+
+@cli.group("report", invoke_without_command=True)
+@click.option("--session-id", "-s", help="Legacy in-memory session ID")
+@click.option("--format", "-f", "fmt", default="terminal", type=click.Choice(["terminal", "json", "html", "csv"]))
+@click.pass_context
+def report_group(ctx: click.Context, session_id: Optional[str], fmt: str) -> None:
+    """Show or export persistent run reports."""
+    if ctx.invoked_subcommand is not None:
+        return
     if session_id:
         session = session_manager.get_session(session_id)
         if not session:
@@ -214,6 +377,47 @@ def report_cmd(session_id: Optional[str], fmt: str) -> None:
     elif fmt == "html":
         path = reporter.export_html(data)
         click.echo(f"Exported to {path}")
+    elif fmt == "csv":
+        path = reporter.export_csv(data)
+        click.echo(f"Exported to {path}")
+
+
+@report_group.command("show")
+@click.argument("run_id", required=False)
+@click.option("--limit", default=20, type=click.IntRange(min=1, max=500))
+def report_show_cmd(run_id: Optional[str], limit: int) -> None:
+    from core.report_store import ReportStore
+    store = ReportStore()
+    data: object = store.get_run(run_id) if run_id else store.list_runs(limit)
+    if data is None:
+        raise click.ClickException(f"run not found: {run_id}")
+    click.echo(json.dumps(data, indent=2, default=str))
+
+
+@report_group.command("export")
+@click.argument("run_id")
+@click.option("--format", "fmt", required=True, type=click.Choice(["json", "html", "csv"]))
+@click.option("--output", type=click.Path(dir_okay=False))
+def report_export_cmd(run_id: str, fmt: str, output: Optional[str]) -> None:
+    from core.report_store import ReportStore
+    data = ReportStore().get_run(run_id)
+    if not data:
+        raise click.ClickException(f"run not found: {run_id}")
+    filename = Path(output).name if output else f"report_{run_id}.{fmt}"
+    if fmt == "json":
+        exported = reporter.export_json(data, filename)
+    elif fmt == "html":
+        exported = reporter.export_html(data, filename)
+    else:
+        exported = reporter.export_csv(data, filename)
+    if output:
+        destination = Path(output).expanduser().resolve()
+        source = Path(exported).resolve()
+        if destination != source:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
+            exported = str(destination)
+    click.echo(exported)
 
 
 @cli.command("config")
@@ -272,16 +476,16 @@ def recon_cmd(target: str, no_ports: bool) -> None:
     if profile.waf:
         click.echo(f"  WAF:     {', '.join(profile.waf)}")
     else:
-        click.echo(f"  WAF:     None")
+        click.echo("  WAF:     None")
     if profile.tls_version:
         click.echo(f"  TLS:     {profile.tls_version}")
     if profile.open_ports:
         click.echo(f"  Ports:   {', '.join(str(p) for p in profile.open_ports)}")
     if profile.rate_limited:
-        click.echo(f"  Rate-limited: YES")
+        click.echo("  Rate-limited: YES")
 
     if profile.suggested_attacks:
-        click.echo(f"\n  Suggested Attacks:")
+        click.echo("\n  Suggested Attacks:")
         for s in profile.suggested_attacks:
             icon = click.style("HIGH", fg="green") if s["priority"] == "high" else click.style("MED", fg="yellow")
             click.echo(f"    [{icon}] {s['attack']} — {s['reason']}")
@@ -348,67 +552,112 @@ def parse_ramp(s: str) -> tuple[int, int, float]:
 
 
 def _run_attack(cls, target: str, **kwargs):
-    duration = kwargs.pop("duration", 0)
-    session = session_manager.create_session(module=cls.name, target=target, mode="attack")
-    module = cls(session=session, event_bus=None)
+    from core.scenarios import ScenarioRunner
+    from core.targets import TargetLimits, TargetRegistry, make_ephemeral_lab_target
 
-    async def _timed_start():
-        start_task = asyncio.create_task(module.start(target=target, **kwargs))
-        if duration > 0:
-            await asyncio.sleep(duration)
-            session.stop()
-        await start_task
+    duration = float(kwargs.pop("duration", 0) or get_config().attack.default_duration)
+    kwargs["duration"] = duration
+    registry_ = None
+    profile = "lab"
+    target_id = target
+    try:
+        configured = _target_registry()
+        if target in configured.targets:
+            registry_ = configured
+            profile = configured.get(target).profiles[0]
+    except Exception:
+        pass
+
+    if registry_ is None:
+        concurrency = max(
+            int(kwargs.get("concurrent", 1)),
+            int(kwargs.get("connections", 1)),
+            int(kwargs.get("threads", 1)),
+        )
+        rate = int(kwargs.get("rate", 1))
+        requested = int(kwargs.get("max_requests", 0) or kwargs.get("max_packets", 0) or rate * duration)
+        limits = TargetLimits(
+            max_rps=max(1, rate),
+            max_concurrency=max(1, concurrency),
+            max_duration=max(0.001, duration),
+            max_packets=max(1, requested),
+        )
+        try:
+            ephemeral = make_ephemeral_lab_target("legacy-lab", target, limits)
+        except Exception as exc:
+            raise click.ClickException(str(exc)) from exc
+        registry_ = TargetRegistry([ephemeral])
+        target_id = ephemeral.id
 
     try:
-        asyncio.run(_timed_start())
+        result = asyncio.run(
+            ScenarioRunner(registry_).run(
+                cls.name,
+                target_id,
+                profile,
+                kwargs,
+                approval=os.environ.get("DDOS_APPROVAL_TOKEN"),
+            )
+        )
     except KeyboardInterrupt:
-        click.echo("\nAttack stopped.")
-    reporter.print_result(session.to_dict(), title="Attack Report")
+        click.echo("\nScenario stopped.")
+        return
+    _print_run_result(result)
 
     from utils.log_writer import create_log, write_session_summary
-    log_path = create_log(target, "attack", cls.name)
-    write_session_summary(log_path, session.to_dict())
+    log_path = create_log(target, "scenario", cls.name)
+    write_session_summary(log_path, result)
 
-    hist = getattr(session, "_latency_hist", None)
-    if hist and hist.count > 0:
-        s = hist.stats()
-        click.echo(f"\n  Latency (ms): p50={s['p50']}  p95={s['p95']}  p99={s['p99']}  mean={s['mean']}  min={s['min']}  max={s['max']}  samples={s['count']}")
-    codes = getattr(session, "_status_codes", None)
-    if codes:
-        parts = []
-        for code in sorted(codes):
-            parts.append(f"HTTP {code}={codes[code]}")
-        click.echo(f"  Status: {', '.join(parts)}")
-    errs = getattr(session, "_error_types", None)
-    if errs:
-        parts = [f"{k}={v}" for k, v in sorted(errs.items())]
-        click.echo(f"  Errors: {', '.join(parts)}")
+
+def _print_run_result(result: dict) -> None:
+    click.echo(
+        f"Run {result.get('run_id', '?')}: {result.get('status', 'unknown')} "
+        f"({result.get('scenario', '?')} -> {result.get('target_id', '?')})"
+    )
+    if result.get("abort_reason"):
+        click.echo(f"Reason: {result['abort_reason']}", err=True)
+    metrics = result.get("metrics") or {}
+    if metrics:
+        latency = metrics.get("latency_ms") or {}
+        click.echo(
+            f"RPS={metrics.get('achieved_rps', 0):.2f} "
+            f"errors={metrics.get('error_rate_percent', 0):.2f}% "
+            f"p95={latency.get('p95', 0):.1f}ms"
+        )
 
 
 def _run_defense(cls, name: str, **kwargs):
-    session = session_manager.create_session(module=name, target="localhost", mode="defense")
-    module = cls(session=session, event_bus=None)
+    from core.scenarios import ScenarioRunner
+    from core.targets import TargetRegistry
+    runner = ScenarioRunner(TargetRegistry([]))
     try:
-        asyncio.run(module.start(**kwargs))
+        result = asyncio.run(
+            runner.run_local_service(cls, name, "defense", "localhost", kwargs)
+        )
     except KeyboardInterrupt:
         click.echo("\nDefense stopped.")
-    reporter.print_defense_status(session.to_dict())
+        return
+    _print_run_result(result)
     from utils.log_writer import create_log, write_session_summary
     log_path = create_log("defense://localhost", "defense", name)
-    write_session_summary(log_path, session.to_dict())
+    write_session_summary(log_path, result)
 
 
 def _run_detection(cls, name: str, **kwargs):
-    session = session_manager.create_session(module=name, target="monitor", mode="detection")
-    module = cls(session=session, event_bus=None)
+    from core.scenarios import ScenarioRunner
+    from core.targets import TargetRegistry
+    runner = ScenarioRunner(TargetRegistry([]))
     try:
-        asyncio.run(module.start(**kwargs))
+        result = asyncio.run(
+            runner.run_local_service(cls, name, "detection", "monitor", kwargs)
+        )
     except KeyboardInterrupt:
         click.echo("\nDetection stopped.")
-    reporter.print_result(session.to_dict(), title="Detection Report")
+        return
+    _print_run_result(result)
     from utils.log_writer import create_log, write_session_summary
     log_path = create_log("detection://monitor", "detection", name)
-    write_session_summary(log_path, session.to_dict())
+    write_session_summary(log_path, result)
 
 
 if __name__ == "__main__":

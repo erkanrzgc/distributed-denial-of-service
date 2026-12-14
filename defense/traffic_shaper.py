@@ -5,6 +5,7 @@ from typing import Any
 import structlog
 
 from defense.base import BaseDefender
+from defense.decision import Decision, DecisionAction, RequestContext
 
 logger = structlog.get_logger(__name__)
 
@@ -18,6 +19,8 @@ class TrafficShaper(BaseDefender):
         self._traffic_history: deque[tuple[float, int]] = deque(maxlen=300)
         self._per_ip_stats: dict[str, dict] = {}
         self._stats = {"total_bytes": 0, "peak_rps": 0, "peak_bps": 0}
+        self._window_size = 60
+        self._burst_threshold = 5000
 
     async def run(
         self,
@@ -77,3 +80,9 @@ class TrafficShaper(BaseDefender):
             "peak_bps": self._stats["peak_bps"],
             "tracked_ips": len(self._per_ip_stats),
         }
+
+    def decide(self, context: RequestContext) -> Decision:
+        result = self.record_traffic(context.client_ip, len(context.body))
+        if result["action"] == "throttle":
+            return Decision(DecisionAction.THROTTLE, self.name, "burst", status=429, details=result)
+        return Decision(DecisionAction.ALLOW, self.name, details=result)

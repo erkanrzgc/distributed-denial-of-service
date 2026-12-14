@@ -1,4 +1,5 @@
 import json
+import html
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -50,8 +51,8 @@ class Reporter:
     def export_json(self, data: dict[str, Any], filename: Optional[str] = None) -> str:
         filename = filename or f"report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
         filepath = REPORT_DIR / filename
-        data["exported_at"] = datetime.now().isoformat()
-        filepath.write_text(json.dumps(data, indent=2, default=str))
+        payload = {**data, "exported_at": datetime.now().isoformat()}
+        filepath.write_text(json.dumps(payload, indent=2, default=str))
         logger.info("report_exported", path=str(filepath))
         return str(filepath)
 
@@ -59,7 +60,11 @@ class Reporter:
         filename = filename or f"report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.html"
         filepath = REPORT_DIR / filename
 
-        html = f"""<!DOCTYPE html>
+        metrics = data.get("metrics", data)
+        latency = metrics.get("latency_ms", {}) if isinstance(metrics, dict) else {}
+        pass_value = bool(data.get("pass", data.get("status") == "completed"))
+        detail_json = html.escape(json.dumps(data, indent=2, default=str))
+        document = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -75,31 +80,33 @@ class Reporter:
     table {{ width: 100%; border-collapse: collapse; margin-top: 1rem; }}
     th, td {{ padding: 0.75rem; text-align: left; border-bottom: 1px solid #30363d; }}
     th {{ color: #8b949e; font-weight: 600; }}
-    .error {{ color: #f85149; }}
+    .error {{ color: #f85149; }} pre {{ white-space: pre-wrap; overflow-wrap: anywhere; }}
     .success {{ color: #3fb950; }}
   </style>
 </head>
 <body>
   <h1>DDoS Toolkit Report</h1>
   <div class="card">
-    <div class="stat"><div class="stat-val">{data.get('packets_sent', 0)}</div><div class="stat-label">Packets Sent</div></div>
-    <div class="stat"><div class="stat-val">{data.get('errors', 0)}</div><div class="stat-label">Errors</div></div>
-    <div class="stat"><div class="stat-val">{data.get('success_rate', 0):.1f}%</div><div class="stat-label">Success Rate</div></div>
-    <div class="stat"><div class="stat-val">{data.get('bandwidth_mbps', 0):.2f}</div><div class="stat-label">Mbps</div></div>
-    <div class="stat"><div class="stat-val">{data.get('duration', 0):.1f}s</div><div class="stat-label">Duration</div></div>
+    <div class="stat"><div class="stat-val">{metrics.get('requests_attempted', data.get('packets_sent', 0))}</div><div class="stat-label">Attempts</div></div>
+    <div class="stat"><div class="stat-val">{metrics.get('achieved_rps', 0):.2f}</div><div class="stat-label">Achieved RPS</div></div>
+    <div class="stat"><div class="stat-val">{metrics.get('error_rate_percent', 0):.2f}%</div><div class="stat-label">Error Rate</div></div>
+    <div class="stat"><div class="stat-val">{latency.get('p95', 0):.1f}</div><div class="stat-label">p95 ms</div></div>
+    <div class="stat"><div class="stat-val">{metrics.get('duration', data.get('duration', 0)):.1f}s</div><div class="stat-label">Duration</div></div>
   </div>
   <div class="card">
     <table>
       <tr><th>Property</th><th>Value</th></tr>
-      <tr><td>Session ID</td><td>{data.get('session_id', 'N/A')}</td></tr>
-      <tr><td>Module</td><td>{data.get('module', 'N/A')}</td></tr>
-      <tr><td>Target</td><td>{data.get('target', 'N/A')}</td></tr>
-      <tr><td>Status</td><td class="{'success' if data.get('status') == 'completed' else 'error'}">{data.get('status', 'N/A')}</td></tr>
+      <tr><td>Run ID</td><td>{html.escape(str(data.get('run_id', data.get('session_id', 'N/A'))))}</td></tr>
+      <tr><td>Scenario</td><td>{html.escape(str(data.get('scenario', data.get('module', 'N/A'))))}</td></tr>
+      <tr><td>Target</td><td>{html.escape(str(data.get('target_id', data.get('target', 'N/A'))))}</td></tr>
+      <tr><td>Profile</td><td>{html.escape(str(data.get('profile', 'N/A')))}</td></tr>
+      <tr><td>Status</td><td class="{'success' if pass_value else 'error'}">{html.escape(str(data.get('status', 'N/A')))}</td></tr>
     </table>
   </div>
+  <div class="card"><h2>Settings, safety checks and measurements</h2><pre>{detail_json}</pre></div>
 </body>
 </html>"""
-        filepath.write_text(html)
+        filepath.write_text(document)
         logger.info("report_exported_html", path=str(filepath))
         return str(filepath)
 
@@ -111,12 +118,16 @@ class Reporter:
         output = io.StringIO()
         writer = csv.writer(output)
         writer.writerow(["metric", "value"])
-        for key, val in data.items():
-            if isinstance(val, dict):
-                for k, v in val.items():
-                    writer.writerow([f"{key}.{k}", v])
+        def flatten(prefix: str, value: Any) -> None:
+            if isinstance(value, dict):
+                for child_key, child in value.items():
+                    flatten(f"{prefix}.{child_key}" if prefix else str(child_key), child)
+            elif isinstance(value, list):
+                writer.writerow([prefix, json.dumps(value, default=str)])
             else:
-                writer.writerow([key, val])
+                writer.writerow([prefix, value])
+
+        flatten("", data)
         filepath.write_text(output.getvalue())
         return str(filepath)
 
