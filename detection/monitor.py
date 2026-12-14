@@ -88,7 +88,7 @@ class TrafficMonitor(BaseDetector):
 
     def _process_packet(self, pkt: Any) -> None:
         try:
-            from scapy.all import ICMP, IP, TCP, UDP
+            from scapy.layers.inet import ICMP, IP, TCP, UDP
 
             self._stats["total_packets"] += 1
             pkt_len = len(pkt)
