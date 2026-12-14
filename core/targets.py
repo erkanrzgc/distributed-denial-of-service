@@ -374,11 +374,10 @@ def make_ephemeral_lab_target(
     networks: list[str] = []
     for address in addresses:
         ip = ipaddress.ip_address(address)
-        if not (ip.is_private or ip.is_loopback or ip.is_link_local):
-            if not allow_public:
-                raise TargetValidationError(
-                    f"{host} resolves to public {address}; pass --allow-public or declare it in targets.yaml"
-                )
+        if not (ip.is_private or ip.is_loopback or ip.is_link_local) and not allow_public:
+            raise TargetValidationError(
+                f"{host} resolves to public {address}; pass --allow-public or declare it in targets.yaml"
+            )
         networks.append(f"{address}/{32 if ip.version == 4 else 128}")
     return Target(
         id=target_id,
