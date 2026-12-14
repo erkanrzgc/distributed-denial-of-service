@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ddos-toolkit"
-version = "1.1.0.dev0"
+version = "1.1.0"
 description = "Context-aware, observer-verified stress and defensive security testing"
 readme = "README.md"
 license = { text = "MIT" }

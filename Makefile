@@ -51,7 +51,7 @@ lab-smoke:
 		--concurrent 5 --duration 5s --requests 100 --manifest $(MANIFEST)
 
 bench:
-	$(COMPOSE) -f docker-compose.lab.yml --profile tools run --rm --entrypoint python3 runner -m bench.run
+	$(COMPOSE) -f docker-compose.lab.yml --profile tools run --rm --entrypoint python3 runner -m bench.run --suite all
 
 clean:
 	rm -rf build dist .pytest_cache .mypy_cache .ruff_cache *.egg-info

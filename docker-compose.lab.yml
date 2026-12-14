@@ -110,6 +110,7 @@ services:
     networks: {labnet: {ipv4_address: 172.30.0.40}}
     volumes:
       - lab-runs:/root/.config/ddos-toolkit
+      - ./bench/results:/workspace/bench/results
     profiles: [tools]
 
 networks:

@@ -47,3 +47,4 @@ logs/
 *.key
 *.pem
 .env
+bench/results/*.json

@@ -20,8 +20,8 @@ multiple hosts. Measured in the included Docker lab:
 |---|---|
 | UDP flood, 8 workers | ~290k pps sender |
 | SYN flood, 8 workers | ~200k pps sender |
-| HTTP/1.1 stress, keep-alive | ~26k RPS, p95 16 ms |
-| HTTP/2 stress (TLS) | ~1.5–2.5k RPS |
+| HTTP/1.1 stress, keep-alive | ~26k RPS ceiling; 20k requested → 17.4k, 100% 2xx |
+| HTTP/2 stress (TLS) | ~1.3–2.5k RPS |
 | Current direct HTTP stress vs Python origin | ~1.5–2.5k RPS, p95 170 ms |
 
 Packet transmission uses `sendmmsg(2)` with pre-built frames and worker

@@ -21,7 +21,7 @@ threshold.
 |---|---:|---:|---:|---:|---:|
 | UDP 64B, 8 workers | 1M (max) | ~290k pps | — | — | 0 |
 | SYN 40B, 8 workers | 1M (max) | ~200k pps | ~205k pps | ~102%* | 0 |
-| HTTP/1.1, 4 workers | 50k RPS | ~26k RPS | 100% 2xx | p95 16 ms | 0 |
+| HTTP/1.1, 4 workers | 20k RPS | ~17.4k RPS | 100% 2xx | p95 16 ms | 0 |
 | HTTP/2 TLS, 8 workers | 1M (max) | ~1.5–2.5k RPS | 98% 2xx | p95 400 ms | ~1.6% |
 
 \* target counts include RST segments triggered by SYN-ACKs to spoofed sources.
