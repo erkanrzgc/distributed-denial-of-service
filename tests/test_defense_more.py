@@ -138,3 +138,28 @@ async def test_proxy_throttle_delays_but_allows():
 
 
 import aiohttp  # noqa: E402
+
+
+def test_traffic_shaper_burst_and_prune():
+    from defense.decision import DecisionAction
+    from defense.traffic_shaper import TrafficShaper
+
+    shaper = TrafficShaper(Session(), None)
+    shaper._burst_threshold = 5
+    for _ in range(6):
+        result = shaper.record_traffic("1.1.1.1", 100)
+    assert result["action"] == "throttle"
+    assert shaper.decide(context()).action == DecisionAction.THROTTLE
+    shaper._ip_ttl = 0
+    shaper._prune(time.monotonic())
+    assert shaper.get_stats()["tracked_ips"] == 0
+
+
+def test_challenge_cleanup_expired():
+    defender = ChallengeDefender(Session(), None)
+    defender.challenge_ip("2.2.2.2")
+    defender._pending_challenges["2.2.2.2"].created_at -= 999
+    defender._verified_ips["3.3.3.3"] = 0
+    defender._cleanup_expired()
+    assert "2.2.2.2" not in defender._pending_challenges
+    assert "3.3.3.3" not in defender._verified_ips

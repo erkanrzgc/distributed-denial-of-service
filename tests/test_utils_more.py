@@ -71,3 +71,11 @@ def test_reporter_exports(tmp_path, monkeypatch):
     assert json.loads(as_json.read_text())["exported_at"]
     assert "DDoS Toolkit Report" in as_html.read_text()
     assert "metric,value" in as_csv.read_text()
+
+
+def test_logger_setup_modes():
+    from core.logger import LogLevel, setup_logger
+
+    setup_logger(level=LogLevel.WARNING)
+    setup_logger(level=LogLevel.INFO, format_type="json")
+    setup_logger(level=LogLevel.DEBUG, log_file=None)

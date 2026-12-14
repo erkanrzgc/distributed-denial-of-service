@@ -69,3 +69,27 @@ class TestFingerprintTracker:
         tracker.register_known_attack(fp["hash"], "DNS Amplification", data)
         tracker.create_fingerprint(data)
         assert tracker._stats["known_attacks_detected"] >= 1
+
+
+def test_anomaly_baseline_and_sensitivity():
+    from detection.anomaly import AnomalyDetector
+
+    detector = AnomalyDetector(Session(), None)
+    detector._baseline_min_samples = 5
+    detector._baseline_duration = 0
+    for _ in range(5):
+        detector.feed_data(10, 1000, 2, 2)
+    assert detector.get_stats()["baseline_ready"]
+    for _ in range(5):
+        detector.feed_data(10_000, 1_000_000, 500, 200)
+    assert detector.get_alerts()
+    assert detector.get_stats()["anomalies_found"] >= 1
+
+
+def test_anomaly_insufficient_baseline():
+    from detection.anomaly import AnomalyDetector
+
+    detector = AnomalyDetector(Session(), None)
+    detector._baseline_min_samples = 5
+    detector._build_baseline()
+    assert not detector.get_stats()["baseline_ready"]

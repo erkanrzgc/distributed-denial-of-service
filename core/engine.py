@@ -101,6 +101,8 @@ class ModuleRegistry:
                 "attack",
                 [
                     "syn_flood",
+                    "ack_flood",
+                    "rst_flood",
                     "http_flood",
                     "udp_flood",
                     "slowloris",
