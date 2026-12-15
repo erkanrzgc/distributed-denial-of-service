@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.1
+
+### Fixed
+
+- HTTP pacing no longer overshoots at low requested rates. `WorkerRate` used
+  to reset its schedule whenever a connection had to wait more than 250 ms,
+  which let a 100 RPS run send roughly 3.5x that rate. The limiter now keeps
+  its reservation order, and the dashboard holds 100 / 500 / 1000 RPS within
+  measurement noise in local tests.
+
 ## 1.2.0
 
 ### Added

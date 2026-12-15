@@ -156,8 +156,6 @@ class WorkerRate:
             scheduled = max(now, self._next)
             self._next = scheduled + self.interval
             delay = scheduled - now
-            if delay > 0.25:
-                self._next = now + self.interval
         if delay > 0:
             await asyncio.sleep(delay)
 

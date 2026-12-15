@@ -166,6 +166,32 @@ async def test_packet_engine_udp_fallback_without_sendmmsg(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_worker_rate_paces_aggregate_throughput():
+    from engines.http.engine import WorkerRate
+
+    rate = WorkerRate(40)
+    count = 0
+
+    async def loop() -> None:
+        nonlocal count
+        while True:
+            await rate.acquire()
+            count += 1
+
+    tasks = [asyncio.create_task(loop()) for _ in range(25)]
+    try:
+        await asyncio.sleep(0.8)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    # 40 RPS for 0.8s is ~32 acquisitions. The old limiter reset its schedule
+    # whenever a connection waited more than 250ms, which let this overshoot
+    # by ~3.5x.
+    assert 15 <= count <= 55, count
+
+
+@pytest.mark.asyncio
 async def test_http_worker_startup_retries_after_stall(monkeypatch, capfd):
     import multiprocessing as mp
     import time

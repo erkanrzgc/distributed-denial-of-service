@@ -22,7 +22,7 @@ def _target_registry(path: str | None = None):
 
 
 @click.group(invoke_without_command=True)
-@click.version_option("1.2.0", prog_name="ddos")
+@click.version_option("1.2.1", prog_name="ddos")
 @click.option("--tui/--no-tui", default=True, help="Launch Text User Interface (default)")
 @click.option("--log-level", default="INFO", help="Log level")
 @click.pass_context

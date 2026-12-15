@@ -1,7 +1,7 @@
 # distributed-denial-of-service
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-211-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-212-brightgreen)](tests/)
 [![Coverage](https://img.shields.io/badge/coverage-82%25-brightgreen)](tests/)
 [![CI](https://github.com/erkanrzgc/distributed-denial-of-service/actions/workflows/ci.yml/badge.svg)](https://github.com/erkanrzgc/distributed-denial-of-service/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
