@@ -196,18 +196,20 @@ def _serialize(job: HttpJob, rng: random.Random) -> bytes:
     return "".join(lines).encode("latin-1") + job.body
 
 
-async def _read_headers(reader: asyncio.StreamReader) -> tuple[int, dict[str, str]]:
+async def _read_headers(reader: asyncio.StreamReader) -> tuple[int, dict[str, str], str]:
     raw = await reader.readuntil(b"\r\n\r\n")
     if len(raw) > MAX_HEADER:
         raise ValueError("header block too large")
     lines = raw.decode("latin-1").split("\r\n")
-    status = int(lines[0].split(" ", 2)[1])
+    status_line = lines[0].split(" ", 2)
+    version = status_line[0].upper()
+    status = int(status_line[1])
     headers: dict[str, str] = {}
     for line in lines[1:]:
         if ":" in line:
             key, value = line.split(":", 1)
             headers[key.strip().lower()] = value.strip()
-    return status, headers
+    return status, headers, version
 
 
 async def _read_body(reader: asyncio.StreamReader, headers: dict[str, str]) -> int:
@@ -309,7 +311,7 @@ async def _connection_loop(ctx: WorkerContext, connection_index: int, rate: Work
                 ctx.bytes_sent[idx] += len(payload)
                 writer.write(payload)
                 await asyncio.wait_for(writer.drain(), timeout=job.timeout)
-                status, headers = await asyncio.wait_for(_read_headers(reader), timeout=job.timeout)
+                status, headers, version = await asyncio.wait_for(_read_headers(reader), timeout=job.timeout)
                 if job.method != "HEAD":
                     ctx.bytes_received[idx] += await asyncio.wait_for(_read_body(reader, headers), timeout=job.timeout)
                 elapsed_ms = (time.monotonic() - started) * 1000
@@ -323,7 +325,15 @@ async def _connection_loop(ctx: WorkerContext, connection_index: int, rate: Work
                     ctx.errors[idx * ERROR_SLOTS + _error_slot("http_5xx")] += 1
                 if status < STATUS_SLOTS:
                     ctx.statuses[idx * STATUS_SLOTS + status] += 1
-                if job.mode == "connection" or headers.get("connection", "").lower() == "close":
+                connection = headers.get("connection", "").lower()
+                # HTTP/1.0 defaults to close unless the server explicitly opts
+                # into keep-alive. Reusing that socket causes parse errors on
+                # the next request (a common issue with simple/dev servers).
+                if (
+                    job.mode == "connection"
+                    or connection == "close"
+                    or (version == "HTTP/1.0" and connection != "keep-alive")
+                ):
                     await close()
             except TimeoutError:
                 ctx.errors[idx * ERROR_SLOTS + _error_slot("timeout")] += 1

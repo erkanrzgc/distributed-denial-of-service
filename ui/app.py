@@ -1,8 +1,11 @@
+from typing import Any
+
 from textual.app import App
 
 from ui.screens.attack_live import AttackLiveScreen
 from ui.screens.attack_menu import AttackMenuScreen
 from ui.screens.attack_wizard import AttackWizardScreen
+from ui.screens.dashboard import DashboardScreen
 from ui.screens.defense_live import DefenseLiveScreen
 from ui.screens.defense_menu import DefenseMenuScreen
 from ui.screens.detection_live import DetectionLiveScreen
@@ -21,10 +24,17 @@ class DDoSToolkitApp(App):
     }
     """
 
+    def __init__(self, dashboard: dict[str, Any] | None = None) -> None:
+        super().__init__()
+        self._dashboard_config = dashboard
+
     def on_mount(self) -> None:
         self.title = "DDoS Toolkit"
         self.sub_title = "Attack \u2022 Defense \u2022 Detection"
-        self.push_screen(MainMenuScreen())
+        if self._dashboard_config is not None:
+            self.push_screen(DashboardScreen(**self._dashboard_config))
+        else:
+            self.push_screen(MainMenuScreen())
 
     def action_show_attack_menu(self) -> None:
         self.push_screen(AttackMenuScreen())
@@ -34,6 +44,9 @@ class DDoSToolkitApp(App):
 
     def action_show_detection_menu(self) -> None:
         self.push_screen(DetectionMenuScreen())
+
+    def action_show_dashboard(self) -> None:
+        self.push_screen(DashboardScreen())
 
     def action_show_reports(self) -> None:
         self.push_screen(ReportsScreen())
@@ -57,6 +70,15 @@ class DDoSToolkitApp(App):
 def run_tui() -> None:
     try:
         app = DDoSToolkitApp()
+        app.run()
+    except KeyboardInterrupt:
+        pass
+
+
+def run_dashboard(**config: Any) -> None:
+    config.setdefault("standalone", True)
+    try:
+        app = DDoSToolkitApp(dashboard=config)
         app.run()
     except KeyboardInterrupt:
         pass

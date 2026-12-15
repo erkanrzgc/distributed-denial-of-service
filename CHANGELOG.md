@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.2.0
+
+### Added
+
+- `ddos dashboard`: a live Textual panel with URL/rate/duration input, sender
+  metrics (RPS, p50/p95/p99, status codes, error types), an independent
+  target-health probe (`UP`/`SLOW`/`DEGRADED`/`DOWN`), sparklines and a run
+  log. Private/lab targets run directly; public targets require
+  `--allow-public` plus an in-app authorization switch and are capped at
+  500 RPS / 200 connections / 120 s / 50,000 requests. Includes a one-click
+  local lab demo.
+- `ScenarioRunner.run(..., on_session=...)` lets callers attach to live run
+  stats; used by the dashboard and available to other front-ends.
+
+### Fixed
+
+- The HTTP client now treats HTTP/1.0 responses as connection-close unless the
+  server advertises `Connection: keep-alive`. Reusing those sockets caused
+  parse errors against simple/dev HTTP servers (visible as a ~50% error rate
+  in the dashboard demo before the fix).
+
 ## 1.1.1
 
 ### Fixed

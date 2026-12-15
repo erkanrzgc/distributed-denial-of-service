@@ -40,6 +40,17 @@ keep-alive connection set per worker, a shared per-worker rate scheduler, bounde
 response parsing and a shared logarithmic latency histogram. Connection mode
 reopens TCP per request. HTTP/2 uses httpx with a bounded multiplexed pool.
 
+## Live dashboard
+
+`ddos dashboard` wraps the same HTTP engine and safety gate in a Textual
+screen. `ScenarioRunner.run(..., on_session=...)` hands the live `Session` to
+the UI, which turns cumulative counters into per-second RPS/p95 samples and
+sparklines. A separate canary GET probes the target every second, so the panel
+shows reachable/blocked/5xx/timeout states independently of the load
+generator's connection pool. Public targets require `--allow-public` plus an
+in-app authorization switch and are capped at 500 RPS / 200 connections /
+120 s / 50,000 requests.
+
 ## Safety gate
 
 `ScenarioRunner` validates the manifest, hard limits, observer readiness,

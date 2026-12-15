@@ -1,7 +1,7 @@
 # distributed-denial-of-service
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-196-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-211-brightgreen)](tests/)
 [![Coverage](https://img.shields.io/badge/coverage-82%25-brightgreen)](tests/)
 [![CI](https://github.com/erkanrzgc/distributed-denial-of-service/actions/workflows/ci.yml/badge.svg)](https://github.com/erkanrzgc/distributed-denial-of-service/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -75,6 +75,38 @@ python3 ddos.py report export RUN_ID --format html
 
 Direct public targets require `--allow-public`; the tool prints resolved
 addresses. For repeat use, declare the site in `targets.yaml` instead.
+
+## Live dashboard
+
+`ddos dashboard` opens one screen: enter a URL, start the run, and watch the
+sender and the site together.
+
+```bash
+# Local/lab target
+python3 ddos.py dashboard --target http://127.0.0.1:8000 -r 200 -c 50 -d 30s
+
+# Your own public site (explicit opt-in)
+python3 ddos.py dashboard --target https://your-site.example -r 100 -d 20s --allow-public
+```
+
+- **Sender panel**: elapsed time, attempted requests, current and average RPS,
+  success/error counts, p50/p95/p99, status-code buckets, error types and
+  RPS/p95 sparklines.
+- **Target panel**: an independent canary request every second shows the
+  current HTTP status and latency, a health verdict (`UP` / `SLOW` / `DEGRADED`
+  / `DOWN`), the last checks and a latency sparkline. This is the "what is the
+  site doing right now" view.
+- **Live log**: start plan, five-second summaries, status-code changes, the
+  final `passed`/`aborted`/`failed` state and the abort reason.
+- **Lab demo** button: starts a local aiohttp origin and fills the URL, so the
+  panel works without any external target.
+
+Safety: private/lab addresses run directly. Public targets need
+`--allow-public` **and** the in-app authorization switch, and the panel caps
+them at 500 RPS, 200 concurrent connections, 120 seconds and 50,000 requests.
+Every run still goes through `ScenarioRunner`, so the error-budget and p95
+guards can stop it early. The dashboard is a load test plus monitor, not a
+"crush any URL" button.
 
 ## Packet floods
 

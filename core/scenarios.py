@@ -186,6 +186,7 @@ class ScenarioRunner:
         *,
         approval: str | None = None,
         approval_checked: bool = False,
+        on_session: Callable[[Session], None] | None = None,
     ) -> dict[str, Any]:
         params = dict(params or {})
         target = self.targets.get(target_id)
@@ -275,6 +276,8 @@ class ScenarioRunner:
             session = Session(
                 session_id=run_id, module=module_name or vector, target=endpoint, mode="scenario", config=params
             )
+            if on_session is not None:
+                on_session(session)
             module = module_class(session=session, event_bus=event_bus)
             module_params = {key: value for key, value in params.items() if key != "duration"}
             module_params["target"] = endpoint

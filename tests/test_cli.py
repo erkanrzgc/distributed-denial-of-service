@@ -10,7 +10,7 @@ from core.report_store import ReportStore
 def test_version():
     result = CliRunner().invoke(ddos.cli, ["--version"])
     assert result.exit_code == 0
-    assert "1.1.0" in result.output
+    assert "1.2.0" in result.output
 
 
 def test_selftest_runs():

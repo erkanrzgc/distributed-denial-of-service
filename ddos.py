@@ -11,6 +11,7 @@ import click
 from core.config import get_config
 from core.engine import registry, session_manager
 from core.logger import LogLevel, setup_logger
+from utils.duration import parse_duration
 from utils.reporter import reporter
 
 
@@ -21,7 +22,7 @@ def _target_registry(path: str | None = None):
 
 
 @click.group(invoke_without_command=True)
-@click.version_option("1.1.0", prog_name="ddos")
+@click.version_option("1.2.0", prog_name="ddos")
 @click.option("--tui/--no-tui", default=True, help="Launch Text User Interface (default)")
 @click.option("--log-level", default="INFO", help="Log level")
 @click.pass_context
@@ -85,6 +86,31 @@ def demo_cmd(rate: int, concurrent: int, duration: str) -> None:
         return 0 if session.stats.errors == 0 and session.stats.passed_count else 2
 
     raise click.exceptions.Exit(asyncio.run(run()))
+
+
+@cli.command("dashboard")
+@click.option("--target", "-t", default="", help="Prefill target URL")
+@click.option("--rate", "-r", default=50, type=click.IntRange(min=1), help="Requests per second")
+@click.option("--concurrent", "-c", default=20, type=click.IntRange(min=1), help="Concurrent connections")
+@click.option("--duration", "-d", default="30s", help="Finite duration: 30s, 2m, ...")
+@click.option("--workers", "-w", default=2, type=click.IntRange(min=1, max=32), help="Worker processes")
+@click.option(
+    "--allow-public",
+    is_flag=True,
+    help="Allow a public target (the dashboard still asks for in-app authorization)",
+)
+def dashboard_cmd(target: str, rate: int, concurrent: int, duration: str, workers: int, allow_public: bool) -> None:
+    """Live sender + target dashboard: URL, RPS, p95, status codes and logs."""
+    from ui.app import run_dashboard
+
+    run_dashboard(
+        target=target,
+        rate=rate,
+        concurrent=concurrent,
+        duration=parse_duration(duration) or 30.0,
+        workers=workers,
+        allow_public=allow_public,
+    )
 
 
 @cli.group()
@@ -935,28 +961,6 @@ def _parse_value(v: str):
     except ValueError:
         pass
     return v
-
-
-def parse_duration(s: str) -> float:
-    if not s or s == "0":
-        return 0.0
-    s = s.strip().lower()
-    try:
-        return float(s)
-    except ValueError:
-        pass
-    if s.endswith("ms"):
-        return float(s[:-2]) / 1000.0
-    if s.endswith("s"):
-        return float(s[:-1])
-    if s.endswith("m"):
-        return float(s[:-1]) * 60.0
-    if s.endswith("h"):
-        return float(s[:-1]) * 3600.0
-    try:
-        return float(s)
-    except ValueError:
-        return 0.0
 
 
 def parse_ramp(s: str) -> tuple[int, int, float]:
